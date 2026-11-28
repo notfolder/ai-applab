@@ -46,4 +46,16 @@ DB は持たない。セットのリポジトリの中のファイルの置き�
 
 ## 7. 既存ライブラリの候補
 
-言語が未定のため、設計の技術選定後に調べる。
+Python 向けの候補（確認日 2026-11-28）。採否は設計で決める。
+
+| 候補 | メンテナンス状況 | スター数・月間ダウンロード数 | ライセンス | 対象 API のカバレッジ | 認証方式サポート | 型定義 | テスタビリティ | 出典 |
+|---|---|---|---|---|---|---|---|---|
+| git コマンドを呼び出す | Git 2.56.1（2026-10-26） | 対象外 | 未確認 | 履歴を 1 件だけ取る clone（`--depth`、`--branch`）と、ブランチの最新の版の取得（`ls-remote --branches`） | `http.extraHeader`、`GIT_ASKPASS`、`credential.helper` | 対象外 | 呼び出し側で差し替える | https://git-scm.com/docs/git-clone 、https://git-scm.com/docs/git-ls-remote 、https://git-scm.com/docs/git-config |
+| GitPython | 3.2.1（2026-10-14）。README がメンテナンスモードと明記。2026-07〜10 にセキュリティ勧告が 30 件以上 | 5,197・約 1.46 億 | BSD-3-Clause | 内部で git コマンドを呼ぶ | 未確認 | あり | 未確認 | https://github.com/gitpython-developers/GitPython |
+| dulwich | 1.2.22（2026-11-25）。頻繁に更新。2026-05 と 07 にセキュリティ勧告 10 件 | 2,304・約 5,500 万 | Apache-2.0 か GPL-2.0 以降の選択 | clone（`depth`、`branch`）、`ls_remote`。git の実行ファイルが要らない | `ls_remote` と `fetch` にユーザー名とパスワードの引数。clone は未確認 | あり | 未確認 | https://pypi.org/pypi/dulwich/json |
+| pygit2 | 1.21.0（2026-11-04） | 1,737・約 476 万 | GPLv2（v2 のみ）とリンク例外 | clone（`depth`）、リモートのブランチの一覧 | ユーザー名とパスワードなどのクラス | あり | 未確認 | https://pypi.org/pypi/pygit2/json |
+
+git コマンドに URL とブランチ名を安全に渡す方法（git 公式文書、確認日 2026-11-28）:
+
+- 引数の前に `--` を置いて、URL がオプションとして解釈されないようにする（https://git-scm.com/docs/gitcli ）。`ls-remote` の書式には `--` の記載が無いので、URL が `-` で始まらないことを呼び出し側で確かめる。
+- 環境変数 `GIT_ALLOW_PROTOCOL` に許すプロトコルを列挙すると、それ以外は禁止になる。`GIT_TERMINAL_PROMPT` を false にすると認証を端末で尋ねない。`GIT_CONFIG_GLOBAL` と `GIT_CONFIG_SYSTEM` に `/dev/null` を指定すると、その階層の設定を読まない（https://git-scm.com/docs/git ）。

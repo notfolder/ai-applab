@@ -59,4 +59,12 @@ DB は持たない。業務エンティティはフォルダとファイルで�
 
 ## 7. 既存ライブラリの候補
 
-言語が未定のため、設計の技術選定後に調べる。マウントは Docker の機能で行うので、SMB のライブラリは使わない見込みである。
+マウントは Docker の保存領域（種類は `cifs`）で行うので、基盤から NAS に直接つなぐ SMB のライブラリは要らない。Docker を操作するライブラリの候補は Docker の調査レポートの 7 にある。
+
+参考として、SMB に直接つなぐ Python のライブラリ（E2E テストから SMB 共有を確かめる手段の候補。確認日 2026-11-28）:
+
+| 候補 | メンテナンス状況 | スター数・月間ダウンロード数 | ライセンス | 対象 API のカバレッジ | 認証方式サポート | 型定義 | テスタビリティ | 出典 |
+|---|---|---|---|---|---|---|---|---|
+| smbprotocol | 1.17.0（2026-07-07）。最終コミット 2026-09-22。分類は Beta | 401・約 811 万 | MIT | SMB 2.0.2〜3.1.1。445 以外のポートを指定できる | NTLM、Kerberos | 無い | 未確認 | https://pypi.org/pypi/smbprotocol/json |
+| pysmb | 1.2.15（2026-08-08）。README が自身を experimental と書いている | 365・約 322 万 | zlib/libpng | SMB1 と SMB2 まで | NTLM | 無い | 未確認 | https://pypi.org/pypi/pysmb/json |
+| Samba の smbclient コマンド | Samba 4.25.1 | 対象外 | GPLv3 | `--port` でポートを指定できる | ユーザー名とパスワード | 対象外 | コマンドの呼び出し | https://www.samba.org/samba/docs/current/man-html/smbclient.1.html |

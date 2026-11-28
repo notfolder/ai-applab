@@ -75,4 +75,13 @@ DB は持たない。
 
 ## 7. 既存ライブラリの候補
 
-言語が未定のため、設計の技術選定後に調べる。
+Python 向けの候補（確認日 2026-11-28）。採否は設計で決める。
+
+| 候補 | メンテナンス状況 | スター数・月間ダウンロード数 | ライセンス | 対象 API のカバレッジ | 認証方式サポート | 型定義 | テスタビリティ | 出典 |
+|---|---|---|---|---|---|---|---|---|
+| docker（docker-py） | 7.2.0（2026-07-09）。最終コミット 2026-11-19。Docker 社の配下。7.1.0 から約 2 年空いた | 7,223・約 1.56 億 | Apache-2.0 | コンテナ、保存領域（ドライバーの指定は辞書をそのまま渡す）、特権、メモリと CPU の上限、保存領域の中のフォルダだけのマウント（7.2.0 から）。既定の API は 1.45 | ソケットへの接続 | 本体に無い。別配布の types-docker 7.2.0.20261122 で補う | 専用の差し替え機構は未確認 | https://pypi.org/pypi/docker/json 、https://github.com/docker/docker-py/releases/tag/7.2.0 、https://pypi.org/pypi/types-docker/json |
+| aiodocker | 0.27.0（2026-05-27）。最終コミット 2026-06-04。約半年動きが無い。公式ではない | 538・約 193 万 | Apache-2.0 | 作成の指定を Engine API の JSON のまま渡す作り。個別の動作は未確認 | ソケットへの接続。API の版は自動 | あり（一部のメソッドに型注釈が無い） | 未確認 | https://pypi.org/pypi/aiodocker/json 、https://github.com/aio-libs/aiodocker |
+| python-on-whales | 0.81.0（2026-03-09）。最終コミット 2026-10-15 | 715・約 391 万 | MIT | Engine API を呼ばず、Docker の CLI を呼び出す。CLI（約 50MB）が実行環境に要る | CLI に任せる | あり | 呼び出すバイナリを差し替えられる | https://gabrieldemarmiesse.github.io/python-on-whales/ |
+| httpx でソケットへ直接送る | httpx 0.29.0（2026-11-26） | 15,865・約 8.3 億 | BSD-3-Clause | すべての操作を自分で REST として組み立てる | 低水準の API でだけ Unix ソケットに接続できる | あり | 本体に差し替え用の `MockTransport` がある | https://www.python-httpx.org/advanced/transports/ |
+
+保存領域の中のフォルダだけのマウントは Engine API 1.45 以降で、マウントの前にそのフォルダが存在している必要がある（https://docs.docker.com/engine/storage/volumes/ ）。
