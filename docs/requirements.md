@@ -252,7 +252,7 @@ flowchart TD
 | `RQ-FT-DEFAULT-AUTO-PERMISSION` | 業務機能 | 環境の権限の扱いの既定を自動モードにする | `RQ-BK-SELF-SERVICE-AI-ENVIRONMENT` | 確認の表示に 55 秒以内に応答しないと作業が失敗し、非 IT の利用者がアプリを作り進められない |
 | `RQ-FT-PROVIDE-GIT-TOOLS` | 業務機能 | 環境に `git`、`glab`、`gh` を入れ、接続設定に従って認証を済ませた状態にする。リポジトリの作成、clone、push、マージリクエストの作成ができる | `RQ-BK-IT-HANDOVER-READINESS` | 作ったアプリが業務に取り込まれた際に、IT部門に相談した際に、gitでバージョン管理されていないと困る。IT部門に渡すときにレビュー済みMRの履歴が残っていて欲しい |
 | `RQ-FT-PROVIDE-COMMON-SKILLS` | 業務機能 | すべての環境に、NAS のマウントの頼み方、アプリの公開と関門、Git とマージリクエストの使い方、docker compose でのアプリの作り方を案内するスキルを入れる | `RQ-BK-APP-SHARING-BY-URL`, `RQ-BK-IT-HANDOVER-READINESS` | 利用者が AI に相談しても、AI が基盤の使い方を知らず、NAS の接続やアプリ側の認可を正しく作れない |
-| `RQ-FT-RUN-NESTED-DOCKER` | 業務機能 | 環境の中で、利用者と AI が `docker` と `docker compose` を使って、複数のコンテナからなるアプリを作り、動かす。compose が公開したポートは公開アプリとして登録できる。入れ子の Docker は環境の起動時に自動で起動する | `RQ-BK-SELF-SERVICE-AI-ENVIRONMENT`, `RQ-BK-APP-SHARING-BY-URL` | ユーザーの選択（理由: d-in-dでdocker-composeのアプリ開発もさせたい。例えば、時間のかかるタスクを処理するアプリなど） |
+| `RQ-FT-RUN-NESTED-DOCKER` | 業務機能 | 環境の中で、利用者と AI が `docker` と `docker compose` を使って、複数のコンテナからなるアプリを作り、動かす。compose が公開したポートは公開アプリとして登録できる。入れ子の Docker は環境の起動時に自動で起動する | `RQ-BK-SELF-SERVICE-AI-ENVIRONMENT`, `RQ-BK-APP-SHARING-BY-URL` | ユーザーの選択（理由: docker-composeで部品化したコンテナと一緒に動かすなどしたい） |
 | `RQ-FT-SHOW-ANNOUNCEMENTS` | 共通 | 設定ファイルに書いた基盤からの連絡を、環境の一覧画面の上に表示する | `RQ-BK-SELF-SERVICE-AI-ENVIRONMENT` | ユーザーの選択（理由は特に無い） |
 | `RQ-FT-MARK-SET-UPDATE` | 業務機能 | 環境が取り込んだセットより新しい版がリポジトリにあるとき、環境の一覧画面のその環境に印を付ける | `RQ-BK-IT-HANDOVER-READINESS` | ユーザーの選択（理由は特に無い） |
 | `RQ-FT-PUBLISH-APP` | 業務機能 | 持ち主が、環境の中でアプリが待ち受けるポート番号を登録して URL を発行する。取り下げもできる | `RQ-BK-APP-SHARING-BY-URL` | 作ったアプリを部門の人が開けない |
