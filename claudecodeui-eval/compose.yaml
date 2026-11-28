@@ -1,0 +1,21 @@
+name: claudecodeui-eval
+
+services:
+  cloudcli:
+    build: .
+    image: claudecodeui-eval:1.37.11
+    container_name: claudecodeui-eval
+    restart: unless-stopped
+    ports:
+      # 有線 LAN (en0) の IP アドレスだけに公開する。localhost や Wi-Fi 側には公開しない
+      - "${BIND_IP:?BIND_IP（公開する有線 LAN の IP アドレス）を claudecodeui-eval/.env に書く}:3001:3001"
+    environment:
+      # プロジェクトとして開けるフォルダの範囲（未指定だと /home/node）
+      WORKSPACES_ROOT: /workspace
+    volumes:
+      - home:/home/node            # ログイン情報・認証 DB・Claude Code の設定
+      - workspace:/workspace       # 評価用の作業フォルダ
+
+volumes:
+  home:
+  workspace:
