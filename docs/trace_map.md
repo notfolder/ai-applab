@@ -1,0 +1,184 @@
+# 対応表（設計 ID とコードの対応）
+
+設計 ID（`docs/detail_design.md`）と、それを実現するファイル、クラス、関数の対応。要件 ID との対応は詳細設計書の第 11 章にある。
+
+| DS-ID | 修飾名 | 備考 |
+|---|---|---|
+| `DS-MD-MAIN` | `src/applab/main.py` | 基盤の入口。API と画面の配信を組み立て、起動時の初期化と整合を呼ぶ |
+| `DS-MD-CONFIG` | `src/applab/config.py` | 設定の読み込み |
+| `DS-MD-DATABASE` | `src/applab/database.py` | DB への接続と、テーブルの作成 |
+| `DS-MD-MODELS` | `src/applab/models.py` | データクラス |
+| `DS-MD-SECURITY` | `src/applab/security.py` | パスワード、ログインのクッキー、署名付きの証明書 |
+| `DS-MD-ERRORS` | `src/applab/errors.py` | 業務上のエラー |
+| `DS-MD-USER-SERVICE` | `src/applab/services/users.py` | 利用者の処理 |
+| `DS-MD-CONNECTION-SETTINGS-SERVICE` | `src/applab/services/connection_settings.py` | 接続設定の処理 |
+| `DS-MD-ENVIRONMENT-SERVICE` | `src/applab/services/environments.py` | 環境の状態と操作 |
+| `DS-MD-ENVIRONMENT-PROVISIONER` | `src/applab/services/provisioner.py` | 環境の資源の用意と片付け |
+| `DS-MD-SKILL-SET-SERVICE` | `src/applab/services/skill_sets.py` | セットの処理 |
+| `DS-MD-PUBLISHED-APP-SERVICE` | `src/applab/services/published_apps.py` | 公開アプリの処理 |
+| `DS-MD-SHARE-SERVICE` | `src/applab/services/shares.py` | SMB サーバーの操作 |
+| `DS-MD-NAS-MOUNT-SERVICE` | `src/applab/services/nas_mounts.py` | NAS のマウントの処理 |
+| `DS-MD-GATE-SERVICE` | `src/applab/services/gate.py` | 関門の判定 |
+| `DS-MD-API-DEPENDENCIES` | `src/applab/api/dependencies.py` | API の共通の部品（ログインの確認、管理者の確認、送り元の確認、エラーの応答への変換） |
+| `DS-MD-AUTH-API` | `src/applab/api/auth.py` | 認証 API |
+| `DS-MD-USER-API` | `src/applab/api/users.py` | 利用者の管理 API |
+| `DS-MD-CONNECTION-SETTINGS-API` | `src/applab/api/connection_settings.py` | 接続設定 API |
+| `DS-MD-ENVIRONMENT-API` | `src/applab/api/environments.py` | 環境 API |
+| `DS-MD-PUBLISHED-APP-API` | `src/applab/api/published_apps.py` | 公開アプリ API |
+| `DS-MD-SHARE-PERMISSION-API` | `src/applab/api/share_permissions.py` | 共有の権限 API |
+| `DS-MD-SIGNING-KEY-API` | `src/applab/api/signing_keys.py` | 署名を確かめる公開鍵の配布 API |
+| `DS-MD-GATE-API` | `src/applab/api/gate.py` | 関門の判定 API |
+| `DS-MD-INTERNAL-API` | `src/applab/api/internal.py` | NAS のマウントの依頼 API |
+| `DS-MD-ADMIN-CLI` | `src/applab/cli.py` | 管理用のコマンド |
+| `DS-MD-NAS-MOUNT-TOOL` | `environment/tools/nas_mount.py` | 環境の中の `nas-mount` コマンド。標準ライブラリだけで書く |
+| `DS-MD-DOCKER-CLIENT` | `external/docker/src/docker_client.py` | Docker の連携ライブラリ |
+| `DS-MD-CLAUDECODEUI-CLIENT` | `external/claudecodeui/src/claudecodeui_client.py` | claudecodeui の連携ライブラリ |
+| `DS-MD-GIT-REPOSITORY-CLIENT` | `external/skill-set-repository/src/git_repository_client.py` | セットのリポジトリの連携ライブラリ |
+| `DS-MD-NAS-VOLUME-CLIENT` | `external/nas/src/nas_volume_client.py` | NAS の連携ライブラリ |
+| `DS-MD-FRONTEND-MAIN` | `frontend/src/main.ts` | 画面の入口 |
+| `DS-MD-FRONTEND-APP` | `frontend/src/App.vue` | 画面の枠（上部の帯と、画面の差し込み口） |
+| `DS-MD-FRONTEND-ROUTER` | `frontend/src/router.ts` | 画面のパスの定義と、ログインしていないときのログイン画面への移動 |
+| `DS-MD-FRONTEND-API` | `frontend/src/api.ts` | 基盤の API の呼び出しと、エラーの形の読み取り |
+| `DS-MD-FRONTEND-VUETIFY` | `frontend/src/plugins/vuetify.ts` | Vuetify の初期設定 |
+| `DS-MD-LOGIN-VIEW` | `frontend/src/views/LoginView.vue` | ログイン画面 |
+| `DS-MD-ENVIRONMENT-LIST-VIEW` | `frontend/src/views/EnvironmentListView.vue` | 環境の一覧画面 |
+| `DS-MD-ENVIRONMENT-CREATE-VIEW` | `frontend/src/views/EnvironmentCreateView.vue` | 環境の作成画面 |
+| `DS-MD-ENVIRONMENT-DETAIL-VIEW` | `frontend/src/views/EnvironmentDetailView.vue` | 環境の詳細画面 |
+| `DS-MD-PERSONAL-SETTINGS-VIEW` | `frontend/src/views/PersonalSettingsView.vue` | 個人設定画面 |
+| `DS-MD-USER-ADMIN-VIEW` | `frontend/src/views/UserAdminView.vue` | 利用者の管理画面 |
+| `DS-CL-SETTINGS` | `src/applab/config.py::Settings` | クラス |
+| `DS-SC-SKILL-SET-ENTRY` | `src/applab/config.py::SkillSetEntry` | クラス |
+| `DS-CL-PASSWORD-HASHER` | `src/applab/security.py::PasswordHasher` | クラス |
+| `DS-CL-SESSION-MANAGER` | `src/applab/security.py::SessionManager` | クラス |
+| `DS-CL-IDENTITY-SIGNER` | `src/applab/security.py::IdentitySigner` | クラス |
+| `DS-CL-DOMAIN-ERROR` | `src/applab/errors.py::DomainError` | クラス |
+| `DS-CL-USER-SERVICE` | `src/applab/services/users.py::UserService` | クラス |
+| `DS-CL-CONNECTION-SETTINGS-SERVICE` | `src/applab/services/connection_settings.py::ConnectionSettingsService` | クラス |
+| `DS-CL-ENVIRONMENT-SERVICE` | `src/applab/services/environments.py::EnvironmentService` | クラス |
+| `DS-CL-ENVIRONMENT-PROVISIONER` | `src/applab/services/provisioner.py::EnvironmentProvisioner` | クラス |
+| `DS-CL-SKILL-SET-SERVICE` | `src/applab/services/skill_sets.py::SkillSetService` | クラス |
+| `DS-CL-PUBLISHED-APP-SERVICE` | `src/applab/services/published_apps.py::PublishedAppService` | クラス |
+| `DS-CL-SHARE-SERVICE` | `src/applab/services/shares.py::ShareService` | クラス |
+| `DS-CL-NAS-MOUNT-SERVICE` | `src/applab/services/nas_mounts.py::NasMountService` | クラス |
+| `DS-CL-GATE-SERVICE` | `src/applab/services/gate.py::GateService` | クラス |
+| `DS-CL-DOCKER-CLIENT` | `external/docker/src/docker_client.py::DockerClient` | クラス |
+| `DS-CL-CLAUDECODEUI-CLIENT` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient` | クラス |
+| `DS-CL-GIT-REPOSITORY-CLIENT` | `external/skill-set-repository/src/git_repository_client.py::GitRepositoryClient` | クラス |
+| `DS-CL-NAS-VOLUME-CLIENT` | `external/nas/src/nas_volume_client.py::NasVolumeClient` | クラス |
+| `DS-CL-GATE-SERVICE` | `src/applab/services/gate.py::GateDecision` | 判定の結果を運ぶデータクラス |
+| `DS-CL-DOCKER-CLIENT` | `external/docker/src/docker_client.py::DockerError` | 連携ライブラリの例外 |
+| `DS-IF-DOCKER-CREATE-CONTAINER` | `external/docker/src/docker_client.py::ContainerSpec` | コンテナの作成の指定 |
+| `DS-IF-DOCKER-EXEC-IN-CONTAINER` | `external/docker/src/docker_client.py::ExecResult` | コマンドの実行の結果 |
+| `DS-CL-CLAUDECODEUI-CLIENT` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiError` | 連携ライブラリの例外 |
+| `DS-CL-GIT-REPOSITORY-CLIENT` | `external/skill-set-repository/src/git_repository_client.py::GitError` | 連携ライブラリの例外 |
+| `DS-CL-NAS-VOLUME-CLIENT` | `external/nas/src/nas_volume_client.py::NasError` | 連携ライブラリの例外 |
+| `DS-SC-USERS-TABLE` | `src/applab/models.py::User` | データクラス |
+| `DS-SC-CONNECTION-SETTINGS-TABLE` | `src/applab/models.py::ConnectionSettings` | データクラス |
+| `DS-SC-ENVIRONMENTS-TABLE` | `src/applab/models.py::Environment` | データクラス |
+| `DS-SC-PUBLISHED-APPS-TABLE` | `src/applab/models.py::PublishedApp` | データクラス |
+| `DS-SC-APP-VIEWERS-TABLE` | `src/applab/models.py::AppViewer` | データクラス |
+| `DS-SC-SHARE-PERMISSIONS-TABLE` | `src/applab/models.py::SharePermission` | データクラス |
+| `DS-SC-NAS-MOUNTS-TABLE` | `src/applab/models.py::NasMount` | データクラス |
+| `DS-FN-CREATE-ENVIRONMENT` | `src/applab/services/environments.py::EnvironmentService.create_environment` | 関数 |
+| `DS-FN-STOP-ENVIRONMENT` | `src/applab/services/environments.py::EnvironmentService.stop_environment` | 関数 |
+| `DS-FN-RESUME-ENVIRONMENT` | `src/applab/services/environments.py::EnvironmentService.resume_environment` | 関数 |
+| `DS-FN-RECREATE-ENVIRONMENT` | `src/applab/services/environments.py::EnvironmentService.recreate_environment` | 関数 |
+| `DS-FN-DELETE-ENVIRONMENT` | `src/applab/services/environments.py::EnvironmentService.delete_environment` | 関数 |
+| `DS-FN-BEGIN-OPERATION` | `src/applab/services/environments.py::EnvironmentService.begin_operation` | 関数 |
+| `DS-FN-LOAD-OWNED-ENVIRONMENT` | `src/applab/services/environments.py::EnvironmentService.load_owned_environment` | 関数 |
+| `DS-FN-RECONCILE-ON-STARTUP` | `src/applab/services/environments.py::EnvironmentService.reconcile_on_startup` | 関数 |
+| `DS-FN-STOP-ENVIRONMENTS-OF-USER` | `src/applab/services/environments.py::EnvironmentService.stop_environments_of_user` | 関数 |
+| `DS-FN-RUN-PROVISIONING` | `src/applab/services/provisioner.py::EnvironmentProvisioner.run_provisioning` | 関数 |
+| `DS-FN-BUILD-CONTAINER-SPEC` | `src/applab/services/provisioner.py::EnvironmentProvisioner.build_container_spec` | 関数 |
+| `DS-FN-START-FIRST-CONVERSATION` | `src/applab/services/provisioner.py::EnvironmentProvisioner.start_first_conversation` | 関数 |
+| `DS-FN-CHECK-UNSAVED-CHANGES` | `src/applab/services/provisioner.py::EnvironmentProvisioner.check_unsaved_changes` | 関数 |
+| `DS-FN-APPLY-SKILL-SET` | `src/applab/services/skill_sets.py::SkillSetService.apply_skill_set` | 関数 |
+| `DS-FN-CHECK-SET-UPDATE` | `src/applab/services/skill_sets.py::SkillSetService.check_set_update` | 関数 |
+| `DS-FN-ALLOCATE-PUBLIC-PORT` | `src/applab/services/published_apps.py::PublishedAppService.allocate_public_port` | 関数 |
+| `DS-FN-VALIDATE-NAS-MOUNT` | `src/applab/services/nas_mounts.py::NasMountService.validate_nas_mount` | 関数 |
+| `DS-FN-DECIDE-APP-ACCESS` | `src/applab/services/gate.py::GateService.decide_app_access` | 関数 |
+| `DS-FN-DECIDE-ENVIRONMENT-ACCESS` | `src/applab/services/gate.py::GateService.decide_environment_access` | 関数 |
+| `DS-FN-ISSUE-IDENTITY-TOKEN` | `src/applab/security.py::IdentitySigner.issue_identity_token` | 関数 |
+| `DS-FN-ENSURE-INITIAL-ADMIN` | `src/applab/services/users.py::UserService.ensure_initial_admin` | 関数 |
+| `DS-FN-MASK-SECRET` | `src/applab/services/connection_settings.py::ConnectionSettingsService.mask_secret` | 関数 |
+| `DS-FN-REQUIRE-ADMIN` | `src/applab/api/dependencies.py::require_admin` | 関数 |
+| `DS-FN-REQUIRE-SAME-ORIGIN` | `src/applab/api/dependencies.py::require_same_origin` | 関数 |
+| `DS-IF-DOCKER-CREATE-CONTAINER` | `external/docker/src/docker_client.py::DockerClient.create_container` | 連携ライブラリの操作 |
+| `DS-IF-DOCKER-START-CONTAINER` | `external/docker/src/docker_client.py::DockerClient.start_container` | 連携ライブラリの操作 |
+| `DS-IF-DOCKER-STOP-CONTAINER` | `external/docker/src/docker_client.py::DockerClient.stop_container` | 連携ライブラリの操作 |
+| `DS-IF-DOCKER-REMOVE-CONTAINER` | `external/docker/src/docker_client.py::DockerClient.remove_container` | 連携ライブラリの操作 |
+| `DS-IF-DOCKER-INSPECT-CONTAINER` | `external/docker/src/docker_client.py::DockerClient.inspect_container` | 連携ライブラリの操作 |
+| `DS-IF-DOCKER-EXEC-IN-CONTAINER` | `external/docker/src/docker_client.py::DockerClient.exec_in_container` | 連携ライブラリの操作 |
+| `DS-IF-DOCKER-CREATE-NETWORK` | `external/docker/src/docker_client.py::DockerClient.create_network` | 連携ライブラリの操作 |
+| `DS-IF-DOCKER-REMOVE-NETWORK` | `external/docker/src/docker_client.py::DockerClient.remove_network` | 連携ライブラリの操作 |
+| `DS-IF-DOCKER-CONNECT-NETWORK` | `external/docker/src/docker_client.py::DockerClient.connect_network` | 連携ライブラリの操作 |
+| `DS-IF-DOCKER-DISCONNECT-NETWORK` | `external/docker/src/docker_client.py::DockerClient.disconnect_network` | 連携ライブラリの操作 |
+| `DS-IF-CCUI-GET-AUTH-STATUS` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.get_auth_status` | 連携ライブラリの操作 |
+| `DS-IF-CCUI-REGISTER-USER` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.register_user` | 連携ライブラリの操作 |
+| `DS-IF-CCUI-LOGIN` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.login` | 連携ライブラリの操作 |
+| `DS-IF-CCUI-CREATE-API-KEY` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.create_api_key` | 連携ライブラリの操作 |
+| `DS-IF-CCUI-COMPLETE-ONBOARDING` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.complete_onboarding` | 連携ライブラリの操作 |
+| `DS-IF-CCUI-START-CONVERSATION` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.start_conversation` | 連携ライブラリの操作 |
+| `DS-IF-GIT-CLONE-SHALLOW` | `external/skill-set-repository/src/git_repository_client.py::GitRepositoryClient.clone_shallow` | 連携ライブラリの操作 |
+| `DS-IF-GIT-LS-REMOTE` | `external/skill-set-repository/src/git_repository_client.py::GitRepositoryClient.ls_remote` | 連携ライブラリの操作 |
+| `DS-IF-NAS-CREATE-VOLUME` | `external/nas/src/nas_volume_client.py::NasVolumeClient.create_volume` | 連携ライブラリの操作 |
+| `DS-IF-NAS-REMOVE-VOLUME` | `external/nas/src/nas_volume_client.py::NasVolumeClient.remove_volume` | 連携ライブラリの操作 |
+| `DS-IF-NAS-PROBE-VOLUME` | `external/nas/src/nas_volume_client.py::NasVolumeClient.probe_volume` | 連携ライブラリの操作 |
+| `DS-IF-AUTH-API` | `src/applab/api/auth.py::login` | API の入口 |
+| `DS-IF-AUTH-API` | `src/applab/api/auth.py::logout` | API の入口 |
+| `DS-IF-AUTH-API` | `src/applab/api/auth.py::me` | API の入口 |
+| `DS-IF-AUTH-API` | `src/applab/api/auth.py::change_password` | API の入口 |
+| `DS-IF-USER-API` | `src/applab/api/users.py::list_users` | API の入口 |
+| `DS-IF-USER-API` | `src/applab/api/users.py::register_user` | API の入口 |
+| `DS-IF-USER-API` | `src/applab/api/users.py::disable_user` | API の入口 |
+| `DS-IF-USER-API` | `src/applab/api/users.py::enable_user` | API の入口 |
+| `DS-IF-USER-API` | `src/applab/api/users.py::reset_password` | API の入口 |
+| `DS-IF-CONNECTION-SETTINGS-API` | `src/applab/api/connection_settings.py::get_connection_settings` | API の入口 |
+| `DS-IF-CONNECTION-SETTINGS-API` | `src/applab/api/connection_settings.py::save_connection_settings` | API の入口 |
+| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::list_announcements` | API の入口 |
+| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::list_skill_sets` | API の入口 |
+| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::list_environments` | API の入口 |
+| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::create_environment` | API の入口 |
+| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::get_environment` | API の入口 |
+| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::stop_environment` | API の入口 |
+| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::resume_environment` | API の入口 |
+| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::get_unsaved_changes` | API の入口 |
+| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::delete_environment` | API の入口 |
+| `DS-IF-PUBLISHED-APP-API` | `src/applab/api/published_apps.py::register_app` | API の入口 |
+| `DS-IF-PUBLISHED-APP-API` | `src/applab/api/published_apps.py::unpublish_app` | API の入口 |
+| `DS-IF-PUBLISHED-APP-API` | `src/applab/api/published_apps.py::set_visibility` | API の入口 |
+| `DS-IF-PUBLISHED-APP-API` | `src/applab/api/published_apps.py::add_viewer` | API の入口 |
+| `DS-IF-PUBLISHED-APP-API` | `src/applab/api/published_apps.py::remove_viewer` | API の入口 |
+| `DS-IF-SHARE-PERMISSION-API` | `src/applab/api/share_permissions.py::set_share_permission` | API の入口 |
+| `DS-IF-SHARE-PERMISSION-API` | `src/applab/api/share_permissions.py::remove_share_permission` | API の入口 |
+| `DS-IF-SIGNING-KEY-API` | `src/applab/api/signing_keys.py::get_signing_keys` | API の入口 |
+| `DS-IF-GATE-API` | `src/applab/api/gate.py::gate_app` | API の入口 |
+| `DS-IF-GATE-API` | `src/applab/api/gate.py::gate_environment` | API の入口 |
+| `DS-IF-GATE-API` | `src/applab/api/gate.py::gate_environment_enter` | API の入口 |
+| `DS-IF-NAS-MOUNT-INTERNAL-API` | `src/applab/api/internal.py::list_nas_mounts` | API の入口 |
+| `DS-IF-NAS-MOUNT-INTERNAL-API` | `src/applab/api/internal.py::add_nas_mount` | API の入口 |
+| `DS-IF-NAS-MOUNT-INTERNAL-API` | `src/applab/api/internal.py::remove_nas_mount` | API の入口 |
+| `DS-IF-ADMIN-CLI` | `src/applab/cli.py::run` | 管理用のコマンド |
+| `DS-IF-NAS-MOUNT-COMMAND` | `environment/tools/nas_mount.py::main` | 環境の中のコマンド |
+| `DS-IF-LOGIN-SCREEN` | `frontend/src/views/LoginView.vue::LoginView` | 画面 |
+| `DS-IF-ENVIRONMENT-LIST-SCREEN` | `frontend/src/views/EnvironmentListView.vue::EnvironmentListView` | 画面 |
+| `DS-IF-ENVIRONMENT-CREATE-SCREEN` | `frontend/src/views/EnvironmentCreateView.vue::EnvironmentCreateView` | 画面 |
+| `DS-IF-ENVIRONMENT-DETAIL-SCREEN` | `frontend/src/views/EnvironmentDetailView.vue::EnvironmentDetailView` | 画面 |
+| `DS-IF-PERSONAL-SETTINGS-SCREEN` | `frontend/src/views/PersonalSettingsView.vue::PersonalSettingsView` | 画面 |
+| `DS-IF-USER-ADMIN-SCREEN` | `frontend/src/views/UserAdminView.vue::UserAdminView` | 画面 |
+| `DS-TS-USER-ADMINISTRATION-E2E` | `e2e/test_users_and_settings.py::test_user_administration` | E2E テスト |
+| `DS-TS-CONNECTION-SETTINGS-E2E` | `e2e/test_users_and_settings.py::test_connection_settings` | E2E テスト |
+| `DS-TS-ADMIN-CLEANUP-CLI-E2E` | `e2e/test_users_and_settings.py::test_admin_cleanup_cli` | E2E テスト |
+| `DS-TS-ENVIRONMENT-CREATION-WITH-SET-E2E` | `e2e/test_environments.py::test_environment_creation_with_set` | E2E テスト |
+| `DS-TS-ANNOUNCEMENTS-AND-SET-UPDATE-E2E` | `e2e/test_environments.py::test_announcements_and_set_update` | E2E テスト |
+| `DS-TS-ENVIRONMENT-CREATION-ERRORS-E2E` | `e2e/test_environments.py::test_environment_creation_errors` | E2E テスト |
+| `DS-TS-ENVIRONMENT-OPERATIONS-E2E` | `e2e/test_environments.py::test_environment_operations` | E2E テスト |
+| `DS-TS-OWNER-ONLY-ACCESS-E2E` | `e2e/test_environments.py::test_owner_only_access` | E2E テスト |
+| `DS-TS-APP-PUBLISHING-AND-GATE-E2E` | `e2e/test_apps_and_storage.py::test_app_publishing_and_gate` | E2E テスト |
+| `DS-TS-APP-PUBLISHING-LIMITS-E2E` | `e2e/test_apps_and_storage.py::test_app_publishing_limits` | E2E テスト |
+| `DS-TS-WORKSPACE-SMB-SHARE-E2E` | `e2e/test_apps_and_storage.py::test_workspace_smb_share` | E2E テスト |
+| `DS-TS-NAS-MOUNT-BY-COMMAND-E2E` | `e2e/test_apps_and_storage.py::test_nas_mount_by_command` | E2E テスト |
+| `DS-TS-NESTED-DOCKER-COMPOSE-APP-E2E` | `e2e/test_apps_and_storage.py::test_nested_docker_compose_app` | E2E テスト |
+| `DS-TS-NESTED-DOCKER-AFTER-RECREATION-E2E` | `e2e/test_apps_and_storage.py::test_nested_docker_after_recreation` | E2E テスト |
+| `DS-TS-MOCK-AI-SERVER` | `e2e/test_environments.py::test_environment_creation_with_set` | 模擬の AI サーバーに会話の要求が届くことを確かめるテスト |
+| `DS-TS-MOCK-GIT-SERVER` | `e2e/test_environments.py::test_announcements_and_set_update` | 模擬の Git サーバーからの取得と、新しい版の追加を確かめるテスト |

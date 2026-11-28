@@ -1,0 +1,158 @@
+# AI アプリ開発環境の払い出し基盤
+# 起動: docker compose up -d
+name: applab
+
+services:
+  caddy:
+    build: ./caddy
+    container_name: ${COMPOSE_PROJECT_NAME}-caddy
+    restart: unless-stopped
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:?PUBLIC_HOST（基盤のホスト名）を .env に書く}
+      PUBLIC_PORT: ${PUBLIC_PORT:-8080}
+      APP_PORT_START: ${APP_PORT_START:-20000}
+      APP_PORT_END: ${APP_PORT_END:-20099}
+      ENV_PORT_START: ${ENV_PORT_START:-21000}
+      ENV_PORT_END: ${ENV_PORT_END:-21299}
+    ports:
+      - "${BIND_ADDRESS:-0.0.0.0}:${PUBLIC_PORT:-8080}:${PUBLIC_PORT:-8080}"
+      - "${BIND_ADDRESS:-0.0.0.0}:${APP_PORT_START:-20000}-${APP_PORT_END:-20099}:${APP_PORT_START:-20000}-${APP_PORT_END:-20099}"
+      - "${BIND_ADDRESS:-0.0.0.0}:${ENV_PORT_START:-21000}-${ENV_PORT_END:-21299}:${ENV_PORT_START:-21000}-${ENV_PORT_END:-21299}"
+    volumes:
+      # 証明書と秘密鍵を設定すると HTTPS で待ち受ける。設定しなければ空のファイルが入り、HTTP で待ち受ける
+      - ${TLS_CERT_FILE:-./caddy/empty}:/certs/tls.crt:ro
+      - ${TLS_KEY_FILE:-./caddy/empty}:/certs/tls.key:ro
+    depends_on:
+      - applab
+
+  applab:
+    build:
+      context: .
+      target: runtime
+    container_name: ${COMPOSE_PROJECT_NAME}-applab
+    restart: unless-stopped
+    environment:
+      STACK_NAME: ${COMPOSE_PROJECT_NAME}
+      PUBLIC_HOST: ${PUBLIC_HOST}
+      PUBLIC_PORT: ${PUBLIC_PORT:-8080}
+      APP_PORT_START: ${APP_PORT_START:-20000}
+      APP_PORT_END: ${APP_PORT_END:-20099}
+      ENV_PORT_START: ${ENV_PORT_START:-21000}
+      ENV_PORT_END: ${ENV_PORT_END:-21299}
+      SMB_PORT: ${SMB_PORT:-445}
+      ENV_SUBNET_BASE: ${ENV_SUBNET_BASE:-10.210.0.0/16}
+      TLS_ENABLED: ${TLS_CERT_FILE:+true}
+      INITIAL_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME:?INITIAL_ADMIN_USERNAME（最初の管理者）を .env に書く}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:?INITIAL_ADMIN_PASSWORD（最初の管理者のパスワード）を .env に書く}
+      NAS_HOST: ${NAS_HOST:-}
+      NAS_SHARE: ${NAS_SHARE:-}
+      NAS_USERNAME: ${NAS_USERNAME:-}
+      NAS_PASSWORD: ${NAS_PASSWORD:-}
+      NAS_DOMAIN: ${NAS_DOMAIN:-}
+      NAS_APP_FOLDER: ${NAS_APP_FOLDER:-}
+      ENVIRONMENT_IMAGE: ${COMPOSE_PROJECT_NAME}-environment:latest
+      WORKSPACES_VOLUME: ${COMPOSE_PROJECT_NAME}-workspaces
+      ENV_STATE_VOLUME: ${COMPOSE_PROJECT_NAME}-env-state
+    env_file:
+      # セットの定義の token_env に書いた名前の環境変数（セットのリポジトリのアクセストークン）を渡す
+      - path: ${SKILL_SET_TOKEN_ENV_FILE:-.env}
+        required: false
+    volumes:
+      - applab-data:/data
+      - applab-workspaces:/volumes/workspaces
+      - applab-env-state:/volumes/env-state
+      - ${CONFIG_DIR:-./config}:/config:ro
+      # サーバーの Docker のソケットは、基盤のコンテナにだけ渡す
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      samba:
+        condition: service_started
+      environment-image:
+        condition: service_completed_successfully
+
+  samba:
+    build: ./samba
+    container_name: ${COMPOSE_PROJECT_NAME}-samba
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDRESS:-0.0.0.0}:${SMB_PORT:-445}:445"
+    volumes:
+      - applab-samba-state:/var/lib/samba
+      - applab-workspaces:/workspaces
+
+  # 環境のイメージを作るためだけのサービス。起動するとすぐ終わる
+  environment-image:
+    build: ./environment
+    image: ${COMPOSE_PROJECT_NAME}-environment:latest
+    restart: "no"
+    entrypoint: ["true"]
+    network_mode: none
+
+  # ---- ここから下はテスト用。通常の起動では起動しない ----
+  unit:
+    profiles: ["test"]
+    build:
+      context: .
+      target: test
+    working_dir: /app
+    volumes:
+      - ./src:/app/src:ro
+      - ./external:/app/external:ro
+      - ./environment:/app/environment:ro
+      - ./tests:/app/tests:ro
+
+  e2e:
+    profiles: ["mock", "real"]
+    build: ./e2e
+    working_dir: /work
+    environment:
+      E2E_MODE: ${E2E_MODE:-mock}
+      E2E_STACK_NAME: ${COMPOSE_PROJECT_NAME}
+      E2E_PUBLIC_HOST: ${PUBLIC_HOST}
+      E2E_PUBLIC_PORT: ${PUBLIC_PORT:-8080}
+      E2E_APP_PORT_START: ${APP_PORT_START:-20000}
+      E2E_APP_PORT_END: ${APP_PORT_END:-20099}
+      E2E_ENV_PORT_START: ${ENV_PORT_START:-21000}
+      E2E_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME}
+      E2E_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD}
+      E2E_MOCK_AI_URL: http://host.docker.internal:${MOCK_AI_PORT:-18090}
+      E2E_SET_REPOSITORY_URL: ${E2E_SET_REPOSITORY_URL:-}
+      E2E_NAS_ENABLED: ${NAS_HOST:+true}
+    volumes:
+      - ./e2e:/work/e2e
+      - ./external:/work/external:ro
+      - ${CONFIG_DIR:-./config}:/work/config
+      # テスト用のコンテナにだけ、サーバーの Docker のソケットを渡す
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      caddy:
+        condition: service_started
+      mock-ai:
+        condition: service_started
+        required: false
+      mock-git:
+        condition: service_started
+        required: false
+
+  mock-ai:
+    profiles: ["mock"]
+    build: ./external/claudecodeui/mock
+    container_name: ${COMPOSE_PROJECT_NAME}-mock-ai
+    ports:
+      # 環境のコンテナからは host.docker.internal で届く
+      - "0.0.0.0:${MOCK_AI_PORT:-18090}:8000"
+
+  mock-git:
+    profiles: ["mock"]
+    build: ./external/skill-set-repository/mock
+    container_name: ${COMPOSE_PROJECT_NAME}-mock-git
+
+volumes:
+  applab-data:
+    name: ${COMPOSE_PROJECT_NAME}-data
+  applab-workspaces:
+    name: ${COMPOSE_PROJECT_NAME}-workspaces
+  applab-env-state:
+    name: ${COMPOSE_PROJECT_NAME}-env-state
+  applab-samba-state:
+    name: ${COMPOSE_PROJECT_NAME}-samba-state

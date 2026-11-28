@@ -1,0 +1,25 @@
+# 基盤の設定の見本。config/settings.yaml に複製して書き換える（settings.yaml は git の管理外）。
+# 変えたあとは docker compose restart applab を実行する。
+
+# セットの一覧。環境の作成画面で選べる
+skill_sets: []
+#  - name: isdd
+#    description: 要件定義から始める開発方式
+#    url: https://git.example.local/team/isdd-set.git
+#    branch: main
+#    # アクセストークンが要るリポジトリは、トークンを入れた環境変数の名前を書く（値は .env に書く）
+#    token_env: ISDD_SET_TOKEN
+
+# 基盤からの連絡。環境の一覧画面の上に表示する
+announcements: []
+#  - 12/5 18:00-19:00 はメンテナンスのため停止します
+
+# 利用者 1 人が持てる環境の数
+max_environments_per_user: 3
+# 環境 1 つのメモリと CPU の上限
+environment_memory: 4g
+environment_cpus: 2
+# 環境 1 つの公開アプリの数
+max_published_apps_per_environment: 5
+# 権限の扱いの既定（auto は自動モード）
+default_permission_mode: auto

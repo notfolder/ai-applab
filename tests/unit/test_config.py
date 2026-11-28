@@ -1,0 +1,217 @@
+"""設定の読み込みの単体テスト。"""
+
+import pytest
+from pydantic import ValidationError
+
+from applab.config import Settings, SkillSetEntry
+
+YAML = """
+skill_sets:
+  - name: isdd
+    description: 要件定義から始める開発方式
+    url: https://git.test/team/isdd-set.git
+    branch: main
+    token_env: CONFIG_TEST_TOKEN
+  - name: plain
+    url: http://git.test/team/plain.git
+announcements:
+  - 12/5 は停止します
+max_environments_per_user: 2
+environment_memory: 8g
+environment_cpus: 1.5
+max_published_apps_per_environment: 4
+default_permission_mode: plan
+unknown_item: 無視される
+"""
+
+ENV_NAMES = (
+    "PUBLIC_HOST",
+    "PUBLIC_PORT",
+    "APP_PORT_START",
+    "APP_PORT_END",
+    "ENV_PORT_START",
+    "ENV_PORT_END",
+    "TLS_ENABLED",
+    "MAX_ENVIRONMENTS_PER_USER",
+    "NAS_HOST",
+    "NAS_SHARE",
+    "NAS_APP_FOLDER",
+    "ENV_SUBNET_BASE",
+    "STACK_NAME",
+)
+
+
+@pytest.fixture(autouse=True)
+def _clean_environment(monkeypatch):
+    for name in ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def yaml_file(tmp_path):
+    path = tmp_path / "settings.yaml"
+    path.write_text(YAML, encoding="utf-8")
+    return str(path)
+
+
+def test_設定ファイルの項目を型の付いた値として読む(yaml_file):
+    settings = Settings.load(yaml_file)
+    assert [entry.name for entry in settings.skill_sets] == ["isdd", "plain"]
+    assert settings.skill_sets[0].description == "要件定義から始める開発方式"
+    assert settings.skill_sets[0].branch == "main"
+    assert settings.skill_sets[1].branch == ""
+    assert settings.announcements == ["12/5 は停止します"]
+    assert settings.max_environments_per_user == 2
+    assert settings.environment_memory == "8g"
+    assert settings.environment_cpus == 1.5
+    assert settings.max_published_apps_per_environment == 4
+    assert settings.default_permission_mode == "plan"
+
+
+def test_設定ファイルが無ければ既定値になる(tmp_path):
+    settings = Settings.load(str(tmp_path / "none.yaml"))
+    assert settings.skill_sets == []
+    assert settings.announcements == []
+    assert settings.max_environments_per_user == 3
+    assert settings.environment_memory == "4g"
+    assert settings.environment_cpus == 2
+    assert settings.max_published_apps_per_environment == 5
+    assert settings.default_permission_mode == "auto"
+
+
+def test_環境変数SETTINGS_FILEの場所から読む(yaml_file, monkeypatch):
+    monkeypatch.setenv("SETTINGS_FILE", yaml_file)
+    assert Settings.load().max_environments_per_user == 2
+
+
+def test_環境変数の項目を読む(tmp_path, monkeypatch):
+    monkeypatch.setenv("PUBLIC_HOST", "applab.test")
+    monkeypatch.setenv("PUBLIC_PORT", "9090")
+    monkeypatch.setenv("APP_PORT_START", "30000")
+    monkeypatch.setenv("APP_PORT_END", "30009")
+    monkeypatch.setenv("ENV_PORT_START", "31000")
+    monkeypatch.setenv("ENV_PORT_END", "31009")
+    monkeypatch.setenv("NAS_HOST", "nas.test")
+    monkeypatch.setenv("NAS_SHARE", "share")
+    monkeypatch.setenv("NAS_APP_FOLDER", "apps")
+    settings = Settings.load(str(tmp_path / "none.yaml"))
+    assert settings.public_host == "applab.test"
+    assert settings.public_port == 9090
+    assert (settings.app_port_start, settings.app_port_end) == (30000, 30009)
+    assert (settings.env_port_start, settings.env_port_end) == (31000, 31009)
+    assert settings.nas_configured is True
+    assert settings.base_url == "http://applab.test:9090"
+
+
+def test_環境変数は設定ファイルより優先する(yaml_file, monkeypatch):
+    monkeypatch.setenv("MAX_ENVIRONMENTS_PER_USER", "7")
+    assert Settings.load(yaml_file).max_environments_per_user == 7
+
+
+def test_TLSの指定が空なら無効で_指定すればURLがhttpsになる(tmp_path, monkeypatch):
+    missing = str(tmp_path / "none.yaml")
+    monkeypatch.setenv("TLS_ENABLED", "")
+    plain = Settings.load(missing)
+    assert plain.tls_enabled is False
+    assert plain.scheme == "http"
+    monkeypatch.setenv("TLS_ENABLED", "true")
+    monkeypatch.setenv("PUBLIC_HOST", "applab.test")
+    secure = Settings.load(missing)
+    assert secure.tls_enabled is True
+    assert secure.url_for_port(20001) == "https://applab.test:20001"
+
+
+def test_セットの名前の重複は読み込みで断る(tmp_path):
+    path = tmp_path / "dup.yaml"
+    path.write_text(
+        "skill_sets:\n"
+        "  - {name: same, url: 'https://git.test/a.git'}\n"
+        "  - {name: same, url: 'https://git.test/b.git'}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValidationError):
+        Settings.load(str(path))
+
+
+@pytest.mark.parametrize("url", ["ssh://git.test/a.git", "git@git.test:a.git", "file:///srv/a.git", ""])
+def test_セットのURLはhttpかhttpsで始まるものだけ(url):
+    with pytest.raises(ValidationError):
+        SkillSetEntry(name="x", url=url)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"name": "", "url": "https://git.test/a.git"},
+        {"name": "n" * 31, "url": "https://git.test/a.git"},
+        {"name": "ok", "url": "https://git.test/a.git", "description": "d" * 201},
+        {"name": "ok", "url": "https://git.test/a.git", "branch": "b" * 101},
+        {"url": "https://git.test/a.git"},
+        {"name": "ok"},
+    ],
+)
+def test_セットの定義の必須と長さを確かめる(values):
+    with pytest.raises(ValidationError):
+        SkillSetEntry(**values)
+
+
+def test_セットの定義の長さの上限ちょうどは通る():
+    entry = SkillSetEntry(name="n" * 30, url="http://git.test/a.git", description="d" * 200, branch="b" * 100)
+    assert entry.name == "n" * 30
+
+
+def test_ポートの範囲が逆なら断る(tmp_path):
+    missing = str(tmp_path / "none.yaml")
+    with pytest.raises(ValidationError):
+        Settings(settings_file=missing, app_port_start=20010, app_port_end=20000)
+    with pytest.raises(ValidationError):
+        Settings(settings_file=missing, env_port_start=21010, env_port_end=21000)
+
+
+def test_アドレスの範囲が正しくなければ断る(tmp_path):
+    with pytest.raises(ValueError):
+        Settings(settings_file=str(tmp_path / "none.yaml"), env_subnet_base="not-a-network")
+
+
+def test_上限に負の数は指定できない(tmp_path):
+    with pytest.raises(ValidationError):
+        Settings(settings_file=str(tmp_path / "none.yaml"), max_environments_per_user=-1)
+
+
+def test_セットを名前で探す(yaml_file):
+    settings = Settings.load(yaml_file)
+    assert settings.find_skill_set("plain").url == "http://git.test/team/plain.git"
+    assert settings.find_skill_set("none") is None
+
+
+def test_セットのアクセストークンは環境変数から読む(yaml_file, monkeypatch):
+    settings = Settings.load(yaml_file)
+    monkeypatch.delenv("CONFIG_TEST_TOKEN", raising=False)
+    assert settings.find_skill_set("isdd").token is None
+    monkeypatch.setenv("CONFIG_TEST_TOKEN", "token-value-1")
+    assert settings.find_skill_set("isdd").token == "token-value-1"
+    assert settings.find_skill_set("plain").token is None
+
+
+def test_環境専用のネットワークの区画は重ならない(tmp_path):
+    settings = Settings(settings_file=str(tmp_path / "none.yaml"), env_subnet_base="10.210.0.0/24")
+    assert settings.subnet_count == 16
+    assert settings.subnet_for(0) == "10.210.0.0/28"
+    assert settings.subnet_for(1) == "10.210.0.16/28"
+    assert settings.subnet_for(15) == "10.210.0.240/28"
+
+
+def test_コンテナとネットワークと保存領域の名前(tmp_path):
+    settings = Settings(settings_file=str(tmp_path / "none.yaml"), stack_name="lab")
+    assert settings.container_name("samba") == "lab-samba"
+    assert settings.environment_container(7) == "lab-env-7"
+    assert settings.environment_network(7) == "lab-envnet-7"
+    assert settings.nas_volume(7, 3) == "lab-nas-7-3"
+    assert settings.environment_container(7) != settings.environment_container(8)
+
+
+def test_NASはホストと共有とアプリ用フォルダがそろって設定済みになる(tmp_path):
+    missing = str(tmp_path / "none.yaml")
+    assert Settings(settings_file=missing).nas_configured is False
+    assert Settings(settings_file=missing, nas_host="nas.test", nas_share="s", nas_app_folder="/").nas_configured is False
+    assert Settings(settings_file=missing, nas_host="nas.test", nas_share="s", nas_app_folder="apps").nas_configured

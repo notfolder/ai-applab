@@ -1,0 +1,711 @@
+"""環境の用意の実行（作成、再開、作り直しに共通）の分岐の単体テスト。連携ライブラリは代役を使う。"""
+
+import json
+import os
+
+import pytest
+from conftest import (
+    COMMIT_A,
+    NAS_PASSWORD,
+    SET_NAME,
+    SET_TOKEN,
+    SET_URL,
+    ClaudecodeuiError,
+    DockerError,
+    ExecResult,
+    GitError,
+    NasError,
+)
+
+START_FAILED = "環境を起動できませんでした"
+SET_FAILED = "セットを取得できませんでした"
+
+
+@pytest.fixture
+def owner(platform):
+    return platform.add_user("taro")
+
+
+def home_of(platform, environment_id):
+    return os.path.join(platform.settings.env_state_dir, str(environment_id), "home")
+
+
+def workspace_of(platform, environment_id):
+    return os.path.join(platform.settings.workspaces_dir, str(environment_id))
+
+
+def read(path):
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def warnings_of(platform, environment_id):
+    row = platform.row(environment_id)
+    return (row["warning_first_conversation"], row["warning_nas"], row["warning_docker"])
+
+
+def add_mount(platform, environment_id, name="team", read_only=False):
+    """NAS のマウントを足す（環境の作り直しが続けて実行される）。"""
+    platform.services.nas_mounts.add_mount(environment_id, name, f"/mnt/nas/{name}", read_only)
+
+
+# ---- 初回の作成（セットを選ばない） ----
+
+
+def test_初回の作成で保存領域にその環境のフォルダを作る(platform, owner):
+    environment_id = platform.create_environment(owner)
+    assert os.path.isdir(workspace_of(platform, environment_id))
+    assert os.path.isdir(home_of(platform, environment_id))
+    assert os.path.isdir(os.path.join(platform.settings.env_state_dir, str(environment_id), "docker"))
+
+
+def test_環境専用のネットワークを作りCaddyと基盤をつなぐ(platform, owner):
+    first = platform.create_environment(owner, "env-1")
+    second = platform.create_environment(owner, "env-2")
+    assert platform.docker.networks[platform.network(first)] == "10.210.0.0/28"
+    assert platform.docker.networks[platform.network(second)] == "10.210.0.16/28"
+    assert platform.docker.connections[platform.network(first)] == {"applab-caddy": [], "applab-applab": ["applab"]}
+
+
+def test_SMBサーバーに持ち主のユーザー名と環境の名前の共有を足す(platform, owner):
+    environment_id = platform.create_environment(owner, "dev-env")
+    share = platform.docker.shares["taro-dev-env"]
+    assert share["path"].endswith(f"/{environment_id}")
+    assert share["valid users"] == "taro"
+    assert share["write list"] == "taro"
+    assert share["force user"] == "node"
+
+
+def test_共通のスキルを利用者の設定フォルダへ複製する(platform, owner):
+    environment_id = platform.create_environment(owner)
+    skill = os.path.join(home_of(platform, environment_id), ".claude", "skills", "platform-guide", "SKILL.md")
+    assert read(skill) == "基盤の使い方"
+
+
+def test_権限の扱いの既定を設定の値で書く(platform, owner):
+    environment_id = platform.create_environment(owner)
+    settings = json.loads(read(os.path.join(home_of(platform, environment_id), ".claude", "settings.json")))
+    assert settings == {"permissions": {"defaultMode": "auto"}}
+
+
+def test_権限の扱いの既定は設定で変えられる(make_platform):
+    platform = make_platform(default_permission_mode="plan")
+    environment_id = platform.create_environment(platform.add_user("taro"))
+    settings = json.loads(read(os.path.join(home_of(platform, environment_id), ".claude", "settings.json")))
+    assert settings["permissions"]["defaultMode"] == "plan"
+
+
+def test_コンテナは特権を与え上限と再起動の方針を付けて起動する(platform, owner):
+    environment_id = platform.create_environment(owner)
+    spec = platform.docker.specs[platform.container(environment_id)]
+    assert spec.image == platform.settings.environment_image
+    assert spec.name == platform.container(environment_id)
+    assert spec.privileged is True
+    assert spec.mem_limit == "4g"
+    assert spec.nano_cpus == 2_000_000_000
+    assert spec.restart_policy == "unless-stopped"
+    assert spec.network == platform.network(environment_id)
+    assert platform.docker.containers[spec.name] == "running"
+
+
+def test_メモリとCPUの上限は設定の値(make_platform):
+    platform = make_platform(environment_memory="8g", environment_cpus=1.5)
+    environment_id = platform.create_environment(platform.add_user("taro"))
+    spec = platform.docker.specs[platform.container(environment_id)]
+    assert (spec.mem_limit, spec.nano_cpus) == ("8g", 1_500_000_000)
+
+
+def test_コンテナにはその環境のフォルダだけをマウントしDockerのソケットは渡さない(platform, owner):
+    platform.create_environment(owner, "env-1")
+    environment_id = platform.create_environment(owner, "env-2")
+    mounts = platform.docker.specs[platform.container(environment_id)].mounts
+    by_target = {mount["Target"]: mount for mount in mounts}
+    assert set(by_target) == {"/workspace", "/home/node", "/var/lib/docker"}
+    assert by_target["/workspace"]["Source"] == platform.settings.workspaces_volume
+    assert by_target["/workspace"]["VolumeOptions"]["Subpath"] == str(environment_id)
+    assert by_target["/home/node"]["Source"] == platform.settings.env_state_volume
+    assert by_target["/home/node"]["VolumeOptions"]["Subpath"] == f"{environment_id}/home"
+    assert by_target["/var/lib/docker"]["Source"] == platform.settings.env_state_volume
+    assert by_target["/var/lib/docker"]["VolumeOptions"]["Subpath"] == f"{environment_id}/docker"
+    assert "docker.sock" not in repr(mounts)
+    assert all(mount["Type"] == "volume" for mount in mounts)
+
+
+def test_環境変数で基盤のURLと合言葉を渡す(platform, owner):
+    environment_id = platform.create_environment(owner)
+    environment = platform.docker.specs[platform.container(environment_id)].environment
+    assert environment["APPLAB_INTERNAL_URL"] == "http://applab:8000"
+    assert environment["APPLAB_ENV_TOKEN"] == platform.row(environment_id)["internal_token"]
+    assert environment["APPLAB_PUBLIC_URL"] == "http://applab.test:8080"
+    subnet_index = platform.row(environment_id)["subnet_index"]
+    assert environment["APPLAB_ENV_SUBNET"] == platform.settings.subnet_for(subnet_index)
+
+
+def test_月額契約の接続方式ではAIの接続先を渡さない(platform, owner):
+    environment_id = platform.create_environment(owner)
+    environment = platform.docker.specs[platform.container(environment_id)].environment
+    assert not [name for name in environment if name.startswith("ANTHROPIC_")]
+    assert not [name for name in environment if name.startswith("GIT_")]
+
+
+def test_接続先を指定の接続方式ではAIの接続先とGitの設定を渡す(platform):
+    owner = platform.add_user("taro", ai=False)
+    platform.services.connection_settings.save(
+        owner,
+        {
+            "ai_mode": "endpoint",
+            "ai_base_url": "https://ai.test/v1",
+            "ai_key": "sk-ai-key-0001",
+            "ai_model": "model-x",
+            "git_kind": "gitlab",
+            "git_host": "gitlab.test",
+            "git_token": "glpat-token-0001",
+            "git_user_name": "Taro",
+            "git_user_email": "taro@applab.test",
+        },
+    )
+    environment_id = platform.create_environment(owner)
+    environment = platform.docker.specs[platform.container(environment_id)].environment
+    assert environment["ANTHROPIC_BASE_URL"] == "https://ai.test/v1"
+    assert environment["ANTHROPIC_AUTH_TOKEN"] == "sk-ai-key-0001"
+    assert environment["ANTHROPIC_MODEL"] == "model-x"
+    assert environment["GIT_KIND"] == "gitlab"
+    assert environment["GIT_HOST"] == "gitlab.test"
+    assert environment["GIT_TOKEN"] == "glpat-token-0001"
+    assert environment["GIT_USER_NAME"] == "Taro"
+    assert environment["GIT_USER_EMAIL"] == "taro@applab.test"
+
+
+def test_NASの部署共通アカウントは環境の環境変数にもマウントにも入れない(platform, owner):
+    environment_id = platform.create_environment(owner)
+    add_mount(platform, environment_id)
+    spec = platform.docker.specs[platform.container(environment_id)]
+    text = repr(spec.environment) + repr(spec.mounts)
+    assert NAS_PASSWORD not in text
+    assert platform.settings.nas_username not in text
+
+
+def test_初回の作成でclaudecodeuiに利用者を登録し初回の案内を完了にする(platform, owner):
+    environment_id = platform.create_environment(owner)
+    assert platform.ui.urls[0] == f"http://{platform.container(environment_id)}:3001"
+    assert platform.ui.names() == ["get_auth_status", "register_user", "complete_onboarding"]
+    registered = platform.ui.calls[1]
+    password = platform.row(environment_id)["ui_password"]
+    assert registered == ("register_user", "taro", password)
+    assert len(password) >= 16
+    assert platform.ui.calls[2] == ("complete_onboarding", platform.ui.ui_token)
+
+
+def test_claudecodeuiのパスワードは環境ごとに違う乱数(platform, owner):
+    first = platform.row(platform.create_environment(owner, "env-1"))["ui_password"]
+    second = platform.row(platform.create_environment(owner, "env-2"))["ui_password"]
+    assert first != second
+
+
+def test_セットを選ばなければセットを取得せず最初の会話も始めない(platform, owner):
+    environment_id = platform.create_environment(owner)
+    assert platform.git.clone_calls == []
+    assert "start_conversation" not in platform.ui.names()
+    row = platform.row(environment_id)
+    assert (row["state"], row["set_name"], row["set_version"], row["error_message"]) == ("running", None, None, None)
+    assert warnings_of(platform, environment_id) == (False, False, False)
+
+
+def test_用意の手順はネットワーク_共有_コンテナ_claudecodeuiの順(platform, owner):
+    platform.create_environment(owner)
+    names = platform.docker.names()
+    assert names.index("create_network") < names.index("connect_network") < names.index("create_container")
+    assert names.index("create_container") < names.index("start_container")
+    share_added = next(
+        index for index, call in enumerate(platform.docker.calls)
+        if call[0] == "exec_in_container" and call[2][:3] == ["net", "conf", "addshare"]
+    )
+    assert names.index("connect_network") < share_added < names.index("create_container")
+
+
+# ---- セットの取得と配置 ----
+
+
+def test_セットを選ぶと設定のURLとブランチとトークンで取得し版を記録する(platform, owner):
+    environment_id = platform.create_environment(owner, "with-set", SET_NAME)
+    assert len(platform.git.clone_calls) == 1
+    url, branch, token, _destination = platform.git.clone_calls[0]
+    assert (url, branch, token) == (SET_URL, "main", SET_TOKEN)
+    row = platform.row(environment_id)
+    assert (row["state"], row["set_name"], row["set_version"]) == ("running", SET_NAME, COMMIT_A)
+
+
+def test_セットの中身をリポジトリの置き方に従って配置する(platform, owner):
+    environment_id = platform.create_environment(owner, "with-set", SET_NAME)
+    home = home_of(platform, environment_id)
+    workspace = workspace_of(platform, environment_id)
+    assert read(os.path.join(home, ".claude", "skills", "demo", "SKILL.md")) == "デモのスキル"
+    assert read(os.path.join(workspace, "README.md")) == "はじめに"
+    assert not os.path.exists(os.path.join(workspace, "first-prompt.md"))
+    assert not os.path.exists(os.path.join(workspace, "workspace"))
+    assert not os.path.exists(os.path.join(home, "first-prompt.md"))
+    assert read(os.path.join(home, ".claude", "skills", "platform-guide", "SKILL.md")) == "基盤の使い方"
+
+
+def test_権限の扱いの既定だけを書き換えセットが置いたフックの設定は残す(platform, owner):
+    environment_id = platform.create_environment(owner, "with-set", SET_NAME)
+    settings = json.loads(read(os.path.join(home_of(platform, environment_id), ".claude", "settings.json")))
+    assert settings["hooks"] == {"Stop": [{"command": "echo done"}]}
+    assert settings["permissions"] == {"allow": ["Read"], "defaultMode": "auto"}
+
+
+def test_セットは基盤の一時フォルダに取得しあとに残さない(platform, owner):
+    environment_id = platform.create_environment(owner, "with-set", SET_NAME)
+    destination = platform.git.clone_calls[0][3]
+    assert not destination.startswith(platform.settings.workspaces_dir)
+    assert not destination.startswith(platform.settings.env_state_dir)
+    assert not os.path.exists(destination)
+    assert platform.row(environment_id)["state"] == "running"
+
+
+def test_最初の指示文があればAPIキーを作り計画だけの扱いで最初の会話を始める(platform, owner):
+    platform.create_environment(owner, "with-set", SET_NAME)
+    assert platform.ui.names() == [
+        "get_auth_status",
+        "register_user",
+        "complete_onboarding",
+        "create_api_key",
+        "start_conversation",
+    ]
+    assert platform.ui.calls[3][1] == platform.ui.ui_token
+    _name, api_key, project_path, message, permission_mode, timeout = platform.ui.calls[4]
+    assert api_key == platform.ui.api_key
+    assert project_path == "/workspace"
+    assert message == "要件を聞き取ってください"
+    assert permission_mode == "plan"
+    assert timeout == 120
+
+
+def test_最初の指示文が無いセットでは最初の会話を始めない(platform, owner):
+    del platform.git.files["first-prompt.md"]
+    environment_id = platform.create_environment(owner, "with-set", SET_NAME)
+    assert "start_conversation" not in platform.ui.names()
+    assert "create_api_key" not in platform.ui.names()
+    assert platform.row(environment_id)["state"] == "running"
+    assert warnings_of(platform, environment_id) == (False, False, False)
+
+
+def test_セットの取得に失敗したらエラーにして理由を記録しコンテナを作らない(platform, owner):
+    platform.git.clone_error = GitError("git コマンドが失敗しました（終了コード 128）")
+    environment_id = platform.create_environment(owner, "with-set", SET_NAME)
+    row = platform.row(environment_id)
+    assert (row["state"], row["error_message"], row["busy_operation"]) == ("error", SET_FAILED, None)
+    assert "create_container" not in platform.docker.names()
+    assert "create_network" not in platform.docker.names()
+    assert platform.ui.calls == []
+
+
+def test_セットが設定ファイルから消えていたら取得の失敗にする(platform, owner):
+    platform.spawner.deferred = True
+    environment_id = platform.create_environment(owner, "with-set", SET_NAME)
+    platform.settings.skill_sets.clear()
+    platform.spawner.run_all()
+    row = platform.row(environment_id)
+    assert (row["state"], row["error_message"]) == ("error", SET_FAILED)
+
+
+# ---- コンテナと claudecodeui の起動 ----
+
+
+@pytest.mark.parametrize("method", ["create_network", "connect_network", "create_container", "start_container"])
+def test_ネットワークかコンテナを用意できなければエラーにして理由を記録する(platform, owner, method):
+    platform.docker.failures[method] = DockerError("Docker の操作に失敗しました")
+    environment_id = platform.create_environment(owner)
+    row = platform.row(environment_id)
+    assert (row["state"], row["error_message"], row["busy_operation"]) == ("error", START_FAILED, None)
+    assert platform.ui.calls == []
+
+
+def test_claudecodeuiの起動を待って続ける(platform, owner):
+    platform.ui.down_times = 5
+    environment_id = platform.create_environment(owner)
+    assert platform.row(environment_id)["state"] == "running"
+    assert platform.ui.names().count("get_auth_status") == 6
+    assert sum(platform.clock.sleeps) < 120
+
+
+def test_claudecodeuiが120秒たっても起動しなければエラーにする(platform, owner):
+    platform.ui.down = True
+    started = platform.clock.now
+    environment_id = platform.create_environment(owner)
+    waited = platform.clock.now - started
+    row = platform.row(environment_id)
+    assert (row["state"], row["error_message"], row["busy_operation"]) == ("error", START_FAILED, None)
+    assert 120 <= waited <= 130
+    assert "register_user" not in platform.ui.names()
+
+
+def test_claudecodeuiに利用者を登録できなければエラーにする(platform, owner):
+    platform.ui.errors["register_user"] = ClaudecodeuiError("claudecodeui がエラーを返しました（500）")
+    environment_id = platform.create_environment(owner)
+    row = platform.row(environment_id)
+    assert (row["state"], row["error_message"]) == ("error", START_FAILED)
+
+
+def test_想定していない失敗でも作成中のまま残さない(platform, owner):
+    platform.docker.failures["create_container"] = RuntimeError("想定していない失敗")
+    environment_id = platform.create_environment(owner)
+    row = platform.row(environment_id)
+    assert (row["state"], row["error_message"], row["busy_operation"]) == ("error", START_FAILED, None)
+
+
+# ---- 警告にとどめる失敗 ----
+
+
+@pytest.mark.parametrize("status", ["failed", "", "starting"])
+def test_入れ子のDockerを起動できなくても警告を立てて稼働中にする(platform, owner, status):
+    platform.docker.docker_status = status
+    environment_id = platform.create_environment(owner)
+    assert platform.row(environment_id)["state"] == "running"
+    assert warnings_of(platform, environment_id) == (False, False, True)
+
+
+def test_入れ子のDockerの結果を読めなくても警告を立てて稼働中にする(platform, owner):
+    def hook(container, command):
+        if command[0] == "cat":
+            return ExecResult(1, "cat: No such file or directory")
+        return None
+
+    platform.docker.exec_hook = hook
+    environment_id = platform.create_environment(owner)
+    assert platform.row(environment_id)["state"] == "running"
+    assert warnings_of(platform, environment_id) == (False, False, True)
+
+
+def test_入れ子のDockerの結果はコンテナの中のコマンドの実行で読む(platform, owner):
+    environment_id = platform.create_environment(owner)
+    reads = [e for e in platform.docker.execs if e.container == platform.container(environment_id)]
+    assert len(reads) == 1
+    assert reads[0].command[0] == "cat"
+    assert warnings_of(platform, environment_id) == (False, False, False)
+
+
+def test_入れ子のDockerの警告は次の用意で起動できれば消える(platform, owner):
+    platform.docker.docker_status = "failed"
+    environment_id = platform.create_environment(owner)
+    assert warnings_of(platform, environment_id) == (False, False, True)
+    platform.docker.docker_status = "ok"
+    platform.services.environments.stop_environment(owner, environment_id)
+    platform.services.environments.resume_environment(owner, environment_id)
+    assert warnings_of(platform, environment_id) == (False, False, False)
+
+
+@pytest.mark.parametrize("method", ["create_api_key", "start_conversation"])
+def test_最初の会話を始められなくても警告を立てて稼働中にする(platform, owner, method):
+    platform.ui.errors[method] = ClaudecodeuiError("claudecodeui が会話の識別子を返しませんでした")
+    environment_id = platform.create_environment(owner, "with-set", SET_NAME)
+    row = platform.row(environment_id)
+    assert (row["state"], row["error_message"]) == ("running", None)
+    assert warnings_of(platform, environment_id) == (True, False, False)
+
+
+def test_最初の会話の警告は再開しても残る(platform, owner):
+    platform.ui.errors["start_conversation"] = ClaudecodeuiError("時間切れ")
+    environment_id = platform.create_environment(owner, "with-set", SET_NAME)
+    platform.services.environments.stop_environment(owner, environment_id)
+    platform.services.environments.resume_environment(owner, environment_id)
+    assert platform.row(environment_id)["state"] == "running"
+    assert warnings_of(platform, environment_id) == (True, False, False)
+
+
+def test_NASのマウントごとに保存領域を作り直し接続を確かめてからマウントする(platform, owner):
+    environment_id = platform.create_environment(owner)
+    add_mount(platform, environment_id, "team", read_only=True)
+    volume = platform.settings.nas_volume(environment_id, 1)
+    assert platform.nas.calls == [
+        ("remove_volume", volume),
+        ("create_volume", volume, "team"),
+        ("probe_volume", volume),
+    ]
+    mounts = platform.docker.specs[platform.container(environment_id)].mounts
+    nas_mount = next(mount for mount in mounts if mount["Target"] == "/mnt/nas/team")
+    assert (nas_mount["Type"], nas_mount["Source"], nas_mount["ReadOnly"]) == ("volume", volume, True)
+    assert platform.row(environment_id)["state"] == "running"
+    assert warnings_of(platform, environment_id) == (False, False, False)
+
+
+def test_読み書きのNASのマウントは書き込める形でマウントする(platform, owner):
+    environment_id = platform.create_environment(owner)
+    add_mount(platform, environment_id, "team", read_only=False)
+    mounts = platform.docker.specs[platform.container(environment_id)].mounts
+    nas_mount = next(mount for mount in mounts if mount["Target"] == "/mnt/nas/team")
+    assert nas_mount["ReadOnly"] is False
+
+
+def test_NASに接続できなければ警告を立て_マウント先を書き込みできない空のフォルダにして稼働中にする(platform, owner):
+    environment_id = platform.create_environment(owner)
+    platform.nas.reachable = False
+    add_mount(platform, environment_id, "team")
+    row = platform.row(environment_id)
+    assert (row["state"], row["error_message"]) == ("running", None)
+    assert warnings_of(platform, environment_id) == (False, True, False)
+    mounts = platform.docker.specs[platform.container(environment_id)].mounts
+    nas_mount = next(mount for mount in mounts if mount["Target"] == "/mnt/nas/team")
+    assert nas_mount["Type"] != "volume"
+    assert "Source" not in nas_mount
+    assert nas_mount["ReadOnly"] is True
+
+
+def test_NASの保存領域を作れなくても警告を立てて稼働中にする(platform, owner):
+    environment_id = platform.create_environment(owner)
+    platform.nas.create_error = NasError("NAS の保存領域を作れませんでした")
+    add_mount(platform, environment_id, "team")
+    assert platform.row(environment_id)["state"] == "running"
+    assert warnings_of(platform, environment_id) == (False, True, False)
+
+
+def test_1件でも接続できなければNASの警告を立て_接続できたものはマウントする(platform, owner):
+    environment_id = platform.create_environment(owner)
+    add_mount(platform, environment_id, "good")
+    assert warnings_of(platform, environment_id) == (False, False, False)
+    good_volume = platform.settings.nas_volume(environment_id, 1)
+    original = platform.nas.probe_volume
+    platform.nas.probe_volume = lambda name: original(name) and name == good_volume
+    add_mount(platform, environment_id, "bad")
+    assert warnings_of(platform, environment_id) == (False, True, False)
+    by_target = {m["Target"]: m for m in platform.docker.specs[platform.container(environment_id)].mounts}
+    assert by_target["/mnt/nas/good"]["Type"] == "volume"
+    assert by_target["/mnt/nas/bad"]["Type"] != "volume"
+
+
+def test_NASの警告は次の用意で接続できれば消える(platform, owner):
+    environment_id = platform.create_environment(owner)
+    platform.nas.reachable = False
+    add_mount(platform, environment_id, "team")
+    assert warnings_of(platform, environment_id) == (False, True, False)
+    platform.nas.reachable = True
+    platform.services.environments.stop_environment(owner, environment_id)
+    platform.services.environments.resume_environment(owner, environment_id)
+    assert warnings_of(platform, environment_id) == (False, False, False)
+    mounts = platform.docker.specs[platform.container(environment_id)].mounts
+    assert next(m for m in mounts if m["Target"] == "/mnt/nas/team")["Type"] == "volume"
+
+
+def test_警告は3つ同時に立つ(platform, owner):
+    platform.ui.errors["start_conversation"] = ClaudecodeuiError("時間切れ")
+    environment_id = platform.create_environment(owner, "with-set", SET_NAME)
+    platform.docker.docker_status = "failed"
+    platform.nas.reachable = False
+    add_mount(platform, environment_id, "team")
+    assert platform.row(environment_id)["state"] == "running"
+    assert warnings_of(platform, environment_id) == (True, True, True)
+
+
+# ---- 再開と作り直し ----
+
+
+def resumed(platform, owner, environment_id):
+    platform.services.environments.stop_environment(owner, environment_id)
+    platform.services.environments.resume_environment(owner, environment_id)
+    assert platform.row(environment_id)["state"] == "running"
+
+
+def test_再開は古いコンテナを消して作り直す(platform, owner):
+    environment_id = platform.create_environment(owner)
+    before = len(platform.docker.calls)
+    resumed(platform, owner, environment_id)
+    names = [call[0] for call in platform.docker.calls[before:]]
+    assert names.index("stop_container") < names.index("remove_container") < names.index("create_container")
+    assert names.index("create_container") < names.index("start_container")
+    assert platform.docker.containers[platform.container(environment_id)] == "running"
+
+
+def test_再開ではセットの取得も利用者の登録も最初の会話も行わない(platform, owner):
+    environment_id = platform.create_environment(owner, "with-set", SET_NAME)
+    password = platform.row(environment_id)["ui_password"]
+    ui_calls = len(platform.ui.calls)
+    resumed(platform, owner, environment_id)
+    assert len(platform.git.clone_calls) == 1
+    assert [call[0] for call in platform.ui.calls[ui_calls:]] == ["get_auth_status"]
+    row = platform.row(environment_id)
+    assert (row["ui_password"], row["set_version"]) == (password, COMMIT_A)
+
+
+def test_再開は接続設定の変更を反映する(platform, owner):
+    environment_id = platform.create_environment(owner)
+    platform.services.connection_settings.save(
+        owner, {"ai_mode": "endpoint", "ai_base_url": "https://ai.test/v1", "ai_key": "sk-ai-key-0002"}
+    )
+    resumed(platform, owner, environment_id)
+    environment = platform.docker.specs[platform.container(environment_id)].environment
+    assert environment["ANTHROPIC_BASE_URL"] == "https://ai.test/v1"
+    assert environment["ANTHROPIC_AUTH_TOKEN"] == "sk-ai-key-0002"
+
+
+def test_再開のたびに共通のスキルを配置し直し権限の扱いの既定を書く(platform, owner):
+    environment_id = platform.create_environment(owner)
+    skill = os.path.join(home_of(platform, environment_id), ".claude", "skills", "platform-guide", "SKILL.md")
+    settings_path = os.path.join(home_of(platform, environment_id), ".claude", "settings.json")
+    with open(settings_path, "w", encoding="utf-8") as handle:
+        json.dump({"permissions": {"defaultMode": "plan", "deny": ["Bash(rm:*)"]}, "model": "x"}, handle)
+    source = os.path.join(platform.settings.common_skills_dir, "platform-guide", "SKILL.md")
+    with open(source, "w", encoding="utf-8") as handle:
+        handle.write("基盤の使い方（更新後）")
+    resumed(platform, owner, environment_id)
+    assert read(skill) == "基盤の使い方（更新後）"
+    assert json.loads(read(settings_path)) == {
+        "permissions": {"defaultMode": "auto", "deny": ["Bash(rm:*)"]},
+        "model": "x",
+    }
+
+
+def test_利用者の設定が壊れていたら空から始める(platform, owner):
+    environment_id = platform.create_environment(owner)
+    settings_path = os.path.join(home_of(platform, environment_id), ".claude", "settings.json")
+    with open(settings_path, "w", encoding="utf-8") as handle:
+        handle.write("{ 壊れた JSON")
+    resumed(platform, owner, environment_id)
+    assert json.loads(read(settings_path)) == {"permissions": {"defaultMode": "auto"}}
+
+
+def test_再開しても作業フォルダの中身は残る(platform, owner):
+    environment_id = platform.create_environment(owner)
+    note = os.path.join(workspace_of(platform, environment_id), "note.txt")
+    with open(note, "w", encoding="utf-8") as handle:
+        handle.write("作業の記録")
+    resumed(platform, owner, environment_id)
+    assert read(note) == "作業の記録"
+
+
+def test_作り直しは依頼したコマンドに応答が届くのを待ってから古いコンテナを消す(platform, owner):
+    environment_id = platform.create_environment(owner)
+    platform.spawner.deferred = True
+    platform.services.environments.recreate_environment(environment_id)
+    removed_before = platform.docker.names().count("remove_container")
+    assert platform.clock.sleeps == []
+    platform.spawner.run_all()
+    assert len(platform.clock.sleeps) == 1 and platform.clock.sleeps[0] > 0
+    assert platform.docker.names().count("remove_container") == removed_before + 1
+    assert platform.row(environment_id)["state"] == "running"
+
+
+def test_解除したNASのマウントの保存領域は古いコンテナを消したあとに消す(platform, owner):
+    environment_id = platform.create_environment(owner)
+    add_mount(platform, environment_id, "team")
+    volume = platform.settings.nas_volume(environment_id, 1)
+    assert volume in platform.nas.volumes
+    events = []
+    original_remove_container = platform.docker.remove_container
+    original_remove_volume = platform.nas.remove_volume
+    platform.docker.remove_container = lambda name: (events.append("container"), original_remove_container(name))[1]
+    platform.nas.remove_volume = lambda name: (events.append("volume"), original_remove_volume(name))[1]
+    platform.services.nas_mounts.remove_mount(environment_id, "/mnt/nas/team")
+    assert events == ["container", "volume"]
+    assert volume not in platform.nas.volumes
+    targets = [m["Target"] for m in platform.docker.specs[platform.container(environment_id)].mounts]
+    assert "/mnt/nas/team" not in targets
+    assert platform.row(environment_id)["state"] == "running"
+
+
+# ---- 停止、削除の前の確認、片付け ----
+
+
+def test_停止は待つ秒数を指定してコンテナを止める(platform, owner):
+    environment_id = platform.create_environment(owner)
+    platform.services.environments.stop_environment(owner, environment_id)
+    stop = next(call for call in platform.docker.calls if call[0] == "stop_container")
+    assert stop[1] == platform.container(environment_id)
+    assert stop[2] > 0
+    assert "remove_container" not in platform.docker.names()
+    assert "remove_network" not in platform.docker.names()
+
+
+@pytest.mark.parametrize("answer", ["unsaved", "clean"])
+def test_削除の前の確認は確認用のスクリプトをコンテナの中で環境の利用者で実行する(platform, owner, answer):
+    environment_id = platform.create_environment(owner)
+    platform.docker.unsaved_output = answer
+    assert platform.services.provisioner.check_unsaved_changes(environment_id) == answer
+    executed = platform.docker.execs[-1]
+    assert executed.container == platform.container(environment_id)
+    assert executed.user == "node"
+
+
+@pytest.mark.parametrize(
+    "result",
+    [ExecResult(1, "unsaved\n"), ExecResult(0, "わからない\n"), ExecResult(0, ""), ExecResult(-1, "clean\n")],
+)
+def test_確認用のスクリプトの結果を読めなければ調べられないと返す(platform, owner, result):
+    environment_id = platform.create_environment(owner)
+    platform.docker.exec_hook = lambda _container, _command: result
+    assert platform.services.provisioner.check_unsaved_changes(environment_id) == "unknown"
+
+
+def test_確認用のスクリプトを実行できなければ調べられないと返す(platform, owner):
+    environment_id = platform.create_environment(owner)
+    platform.docker.failures["exec_in_container"] = DockerError("実行できません")
+    assert platform.services.provisioner.check_unsaved_changes(environment_id) == "unknown"
+
+
+def test_稼働中でない環境は確認用のスクリプトを実行せず調べられないと返す(platform, owner):
+    environment_id = platform.create_environment(owner)
+    platform.services.environments.stop_environment(owner, environment_id)
+    executed = len(platform.docker.execs)
+    assert platform.services.environments.unsaved_changes(owner, environment_id) == "unknown"
+    assert len(platform.docker.execs) == executed
+
+
+def test_片付けはコンテナ_NASの保存領域_ネットワーク_共有_フォルダの順に消す(platform, owner):
+    environment_id = platform.create_environment(owner)
+    add_mount(platform, environment_id, "team")
+    volume = platform.settings.nas_volume(environment_id, 1)
+    events = []
+    docker, nas = platform.docker, platform.nas
+    for target, method, label in (
+        (docker, "remove_container", "container"),
+        (nas, "remove_volume", "volume"),
+        (docker, "disconnect_network", "disconnect"),
+        (docker, "remove_network", "network"),
+    ):
+        original = getattr(target, method)
+        setattr(target, method, lambda *args, _o=original, _l=label: (events.append(_l), _o(*args))[1])
+    docker.exec_hook = lambda _c, command: events.append("share") if command[:3] == ["net", "conf", "delshare"] else None
+    workspace = workspace_of(platform, environment_id)
+    state = os.path.join(platform.settings.env_state_dir, str(environment_id))
+    original_remove_network = docker.remove_network
+    seen = {}
+
+    def remove_network(name):
+        seen["folders_at_network_removal"] = os.path.isdir(workspace) and os.path.isdir(state)
+        return original_remove_network(name)
+
+    docker.remove_network = remove_network
+    platform.services.environments.delete_environment(owner, environment_id, "dev-env")
+    assert events == ["container", "volume", "disconnect", "disconnect", "network", "share"]
+    assert seen["folders_at_network_removal"] is True
+    assert not os.path.exists(workspace)
+    assert not os.path.exists(state)
+    assert platform.row(environment_id) is None
+    assert volume not in nas.volumes
+    assert "taro-dev-env" not in docker.shares
+    assert platform.container(environment_id) not in docker.containers
+    assert platform.network(environment_id) not in docker.networks
+
+
+def test_片付けはほかの環境の資源を消さない(platform, owner):
+    first = platform.create_environment(owner, "env-1")
+    second = platform.create_environment(owner, "env-2")
+    platform.services.environments.delete_environment(owner, first, "env-1")
+    assert platform.docker.containers[platform.container(second)] == "running"
+    assert platform.network(second) in platform.docker.networks
+    assert "taro-env-2" in platform.docker.shares
+    assert os.path.isdir(workspace_of(platform, second))
+    assert os.path.isdir(home_of(platform, second))
+
+
+def test_片付けは対象が無くても失敗しない(platform, owner):
+    environment_id = platform.create_environment(owner)
+    platform.docker.containers.clear()
+    platform.docker.networks.clear()
+    platform.docker.connections.clear()
+    platform.docker.shares.clear()
+    import shutil
+
+    shutil.rmtree(workspace_of(platform, environment_id))
+    shutil.rmtree(os.path.join(platform.settings.env_state_dir, str(environment_id)))
+    platform.services.environments.delete_environment(owner, environment_id, "dev-env")
+    assert platform.row(environment_id) is None
