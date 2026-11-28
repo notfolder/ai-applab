@@ -25,7 +25,12 @@ MOCK_AI_URL = os.environ.get("E2E_MOCK_AI_URL", "")
 MOCK_AI_KEY = "mock-ai-key-1234"
 MOCK_GIT = "http://mock-git:8000"
 REAL_SET_URL = os.environ.get("E2E_SET_REPOSITORY_URL", "")
+REAL_AI_URL = os.environ.get("E2E_AI_BASE_URL", "")
+REAL_AI_KEY = os.environ.get("E2E_AI_KEY", "") or "local"
+REAL_AI_MODEL = os.environ.get("E2E_AI_MODEL", "")
 CREATE_TIMEOUT = 180
+# 片付けと NAS の用意に使う使い捨てのコンテナのイメージ（基盤のイメージ。名前で指す）
+HELPER_IMAGE = f"{STACK}-applab"
 
 client = docker.from_env()
 
@@ -43,11 +48,13 @@ def base_settings() -> dict[str, Any]:
             {"name": "broken", "description": "取得できないセット", "url": f"{MOCK_GIT}/missing.git"},
         ]
     else:
-        sets = [
-            {"name": "with-prompt", "description": "最初の指示文を持つセット", "url": REAL_SET_URL},
-            {"name": "no-prompt", "description": "新しい版の確認に使うセット", "url": REAL_SET_URL},
-            {"name": "broken", "description": "取得できないセット", "url": "http://127.0.0.1:9/missing.git"},
-        ]
+        sets = [{"name": "broken", "description": "取得できないセット", "url": "http://127.0.0.1:9/missing.git"}]
+        if REAL_SET_URL:
+            sets = [
+                {"name": "with-prompt", "description": "最初の指示文を持つセット", "url": REAL_SET_URL},
+                {"name": "no-prompt", "description": "新しい版の確認に使うセット", "url": REAL_SET_URL},
+                *sets,
+            ]
     return {
         "skill_sets": sets,
         "announcements": [],
@@ -117,7 +124,7 @@ def cleanup_stack() -> None:
     applab.stop(timeout=20)
     samba.stop(timeout=10)
     client.containers.run(
-        applab.image.id,
+        HELPER_IMAGE,
         ["sh", "-c", "rm -rf /d/* /w/* /s/* /m/*"],
         volumes={
             f"{STACK}-data": {"bind": "/d", "mode": "rw"},
@@ -202,6 +209,9 @@ def configure_ai(api: Api, **extra: Any) -> None:
     """接続設定の AI の接続方式を登録する。mock モードでは模擬の AI サーバーを接続先にする。"""
     if MODE == "mock":
         body = {"ai_mode": "endpoint", "ai_base_url": MOCK_AI_URL, "ai_key": MOCK_AI_KEY}
+    elif REAL_AI_URL:
+        # real モードで、接続先を指定できる AI（この Mac の中のローカル LLM など）があるとき
+        body = {"ai_mode": "endpoint", "ai_base_url": REAL_AI_URL, "ai_key": REAL_AI_KEY, "ai_model": REAL_AI_MODEL}
     else:
         body = {"ai_mode": "subscription"}
     body.update(extra)
@@ -265,11 +275,21 @@ def environment_container(environment_id: int) -> Any:
     return client.containers.get(f"{STACK}-env-{environment_id}")
 
 
-def run_in_environment(environment_id: int, command: str, user: str = "node", detach: bool = False) -> tuple[int, str]:
+def run_in_environment(
+    environment_id: int,
+    command: str,
+    user: str = "node",
+    detach: bool = False,
+    extra_environment: Optional[dict[str, str]] = None,
+) -> tuple[int, str]:
     """環境のコンテナの中でコマンドを実行し、終了コードと出力を返す。"""
     home = "/home/node" if user == "node" else "/root"
     result = environment_container(environment_id).exec_run(
-        ["bash", "-c", command], user=user, environment={"HOME": home}, workdir="/workspace", detach=detach
+        ["bash", "-c", command],
+        user=user,
+        environment={"HOME": home, **(extra_environment or {})},
+        workdir="/workspace",
+        detach=detach,
     )
     if detach:
         return 0, ""
@@ -398,3 +418,78 @@ def cli(*arguments: str) -> tuple[int, str]:
     stdout, stderr = result.output
     text = (stdout or b"").decode("utf-8", errors="replace") + (stderr or b"").decode("utf-8", errors="replace")
     return int(result.exit_code), text
+
+
+# ---- NAS（real モードだけ） ----
+
+def _nas_settings() -> dict[str, str]:
+    """基盤のコンテナに渡された NAS の接続先を読む。値はテストの出力に出さない。"""
+    container = stack_container("applab")
+    container.reload()
+    pairs = (item.split("=", 1) for item in container.attrs["Config"]["Env"] if "=" in item)
+    return {key: value for key, value in pairs if key.startswith("NAS_")}
+
+
+def run_on_nas(command: str) -> tuple[int, str]:
+    """アプリ用フォルダ（検証用フォルダ）をマウントした使い捨てのコンテナで、コマンドを実行する。
+
+    フォルダの用意と、テストが作ったものの片付けに使う。作業の場所は ``/nas``。
+    """
+    nas = _nas_settings()
+    options = [
+        f"addr={nas['NAS_HOST']}",
+        f"username={nas['NAS_USERNAME']}",
+        f"password={nas['NAS_PASSWORD']}",
+        "uid=1000",
+        "gid=1000",
+        "vers=3.0",
+    ]
+    if nas.get("NAS_DOMAIN"):
+        options.append(f"domain={nas['NAS_DOMAIN']}")
+    volume_name = f"{STACK}-nas-helper-{uuid.uuid4().hex[:6]}"
+    device = "//" + nas["NAS_HOST"] + "/" + nas["NAS_SHARE"].strip("/") + "/" + nas["NAS_APP_FOLDER"].strip("/")
+    volume = client.volumes.create(
+        name=volume_name, driver="local", driver_opts={"type": "cifs", "device": device, "o": ",".join(options)}
+    )
+    try:
+        output = client.containers.run(
+            HELPER_IMAGE,
+            ["sh", "-c", command],
+            volumes={volume_name: {"bind": "/nas", "mode": "rw"}},
+            working_dir="/nas",
+            remove=True,
+            stderr=True,
+        )
+        return 0, output.decode("utf-8", errors="replace")
+    except docker.errors.ContainerError as error:
+        return int(error.exit_status), (error.stderr or b"").decode("utf-8", errors="replace")
+    finally:
+        volume.remove(force=True)
+
+
+# ---- セットのリポジトリ ----
+
+def add_set_version(set_name: str) -> None:
+    """セットのリポジトリに新しい版（コミット）を足す。
+
+    mock モードでは模擬の Git サーバーの中で足し、real モードでは本物のリポジトリに push する。
+    """
+    if MODE == "mock":
+        result = stack_container("mock-git").exec_run(["python", "mock_git_server.py", "add-version", set_name])
+        assert result.exit_code == 0, result.output
+        return
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as work:
+        commands = [
+            ["git", "clone", "--quiet", "--depth", "1", REAL_SET_URL, work],
+            ["sh", "-c", f"mkdir -p {work}/workspace && date +%s%N > {work}/workspace/VERSION.txt"],
+            ["git", "-C", work, "add", "-A"],
+            ["git", "-C", work, "-c", "user.name=e2e", "-c", "user.email=e2e@example.test", "commit", "--quiet",
+             "-m", "E2E: 新しい版"],
+            ["git", "-C", work, "push", "--quiet", "origin", "HEAD"],
+        ]
+        for command in commands:
+            completed = subprocess.run(command, capture_output=True, text=True, timeout=60)
+            assert completed.returncode == 0, completed.stderr

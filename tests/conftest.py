@@ -298,6 +298,7 @@ class FakeClaudecodeui:
 
     def __init__(self) -> None:
         self.urls: list[str] = []
+        self.models: list[Any] = []
         self.calls: list[tuple[Any, ...]] = []
         self.users_by_url: dict[str, dict[str, str]] = {}
         self.down = False
@@ -353,8 +354,15 @@ class FakeClaudecodeui:
         self._enter("complete_onboarding", token)
 
     def start_conversation(
-        self, api_key: str, project_path: str, message: str, permission_mode: str = "plan", timeout: float = 120.0
+        self,
+        api_key: str,
+        project_path: str,
+        message: str,
+        permission_mode: str = "plan",
+        timeout: float = 120.0,
+        model: Any = None,
     ) -> str:
+        self.models.append(model)
         self._enter("start_conversation", api_key, project_path, message, permission_mode, timeout)
         return self.session_id
 

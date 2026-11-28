@@ -281,6 +281,21 @@ def test_最初の指示文があればAPIキーを作り計画だけの扱い�
     assert timeout == 120
 
 
+def test_最初の会話は接続設定のモデルの名前で始める(platform):
+    owner = platform.add_user("hanako", ai=False)
+    platform.services.connection_settings.save(
+        owner,
+        {"ai_mode": "endpoint", "ai_base_url": "https://ai.test/v1", "ai_key": "sk-ai-key-0003", "ai_model": "model-x"},
+    )
+    platform.create_environment(owner, "with-model", SET_NAME)
+    assert platform.ui.models == ["model-x"]
+
+
+def test_モデルの名前が無ければ最初の会話にモデルを指定しない(platform, owner):
+    platform.create_environment(owner, "no-model", SET_NAME)
+    assert platform.ui.models == [None]
+
+
 def test_最初の指示文が無いセットでは最初の会話を始めない(platform, owner):
     del platform.git.files["first-prompt.md"]
     environment_id = platform.create_environment(owner, "with-set", SET_NAME)

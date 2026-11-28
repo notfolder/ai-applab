@@ -48,6 +48,10 @@ async function reload(): Promise<void> {
     loaded.value = true
   } catch (error) {
     listError.value = shownError(error).message
+    // 取り直しが一度失敗しても、処理中の環境を見失わないよう、もう一度試す
+    if (!unmounted && loaded.value) {
+      timer = window.setTimeout(() => void reload(), RELOAD_INTERVAL)
+    }
     return
   }
   if (!unmounted && environments.value.some((environment) => environment.state === 'creating' || environment.busy)) {

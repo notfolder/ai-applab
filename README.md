@@ -125,5 +125,9 @@ docker compose -p applab-e2e --env-file .env --env-file e2e/env.real --profile r
 ```
 
 - E2E は、本番と同じ compose の定義を、別のプロジェクト名（`applab-e2e`）、別のポート、別の保存領域で起動する。始めと終わりに、テスト用の基盤のデータと環境をすべて消す。
-- real モードの前に、`.env` に `NAS_APP_FOLDER`（検証用フォルダ）と `E2E_SET_REPOSITORY_URL`（セットのリポジトリ）を書く。AI の接続先を指定できる環境が無い場合は、テスト用の利用者の環境で月額契約のログインを人が行う。
+- real モードの前に、`.env` に次を書く。
+  - `NAS_APP_FOLDER`: NAS の検証用フォルダ。テストは、その下にテストごとの名前のフォルダを作り、終わりに消す。
+  - `E2E_SET_REPOSITORY_URL`: セットのリポジトリ。テストが新しい版を push できること。セットのリポジトリが決まるまでは、この Mac の中で本物の Git リポジトリを配信するコンテナを使う（`external/skill-set-repository/local/README.md`）。
+  - `E2E_AI_BASE_URL`、`E2E_AI_KEY`、`E2E_AI_MODEL`: 接続先を指定できる AI。LiteLLM プロキシが無い間は、この Mac の Ollama を使う（例: `http://host.docker.internal:11434`、`ollama`、`llama3.2:3b`。最初の応答が 120 秒以内に返るモデルにする）。書かなければ月額契約のログインの方式になり、最初の会話を確かめるテストは通らない。
+- この Mac では、macOS の「ローカルネットワーク」で OrbStack を許可しておく（コンテナから NAS に届くようにするため）。
 - 対応表と依存の規則のチェック: `bash scripts/isdd/check.sh --strict`

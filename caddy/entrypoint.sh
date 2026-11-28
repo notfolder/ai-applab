@@ -3,7 +3,8 @@
 set -eu
 
 OUT="${CADDYFILE:-/etc/caddy/Caddyfile}"
-UPSTREAM="${APPLAB_UPSTREAM:-applab:8000}"
+# 基盤を呼ぶ名前。基盤用のネットワークにしか無い名前にする（基盤は環境ごとの専用ネットワークにも参加するため）
+UPSTREAM="${APPLAB_UPSTREAM:-applab-core:8000}"
 PUBLIC_PORT="${PUBLIC_PORT:-8080}"
 APP_PORT_START="${APP_PORT_START:-20000}"
 APP_PORT_END="${APP_PORT_END:-20099}"

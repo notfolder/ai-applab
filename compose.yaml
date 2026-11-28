@@ -14,6 +14,8 @@ services:
       APP_PORT_END: ${APP_PORT_END:-20099}
       ENV_PORT_START: ${ENV_PORT_START:-21000}
       ENV_PORT_END: ${ENV_PORT_END:-21299}
+      # 基盤は環境ごとの専用ネットワークにも参加するので、基盤用のネットワークにしか無い名前で呼ぶ
+      APPLAB_UPSTREAM: applab-core:8000
     ports:
       - "${BIND_ADDRESS:-0.0.0.0}:${PUBLIC_PORT:-8080}:${PUBLIC_PORT:-8080}"
       - "${BIND_ADDRESS:-0.0.0.0}:${APP_PORT_START:-20000}-${APP_PORT_END:-20099}:${APP_PORT_START:-20000}-${APP_PORT_END:-20099}"
@@ -53,6 +55,10 @@ services:
       ENVIRONMENT_IMAGE: ${COMPOSE_PROJECT_NAME}-environment:latest
       WORKSPACES_VOLUME: ${COMPOSE_PROJECT_NAME}-workspaces
       ENV_STATE_VOLUME: ${COMPOSE_PROJECT_NAME}-env-state
+    networks:
+      default:
+        aliases:
+          - applab-core
     env_file:
       # セットの定義の token_env に書いた名前の環境変数（セットのリポジトリのアクセストークン）を渡す
       - path: ${SKILL_SET_TOKEN_ENV_FILE:-.env}
@@ -117,6 +123,9 @@ services:
       E2E_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD}
       E2E_MOCK_AI_URL: http://host.docker.internal:${MOCK_AI_PORT:-18090}
       E2E_SET_REPOSITORY_URL: ${E2E_SET_REPOSITORY_URL:-}
+      E2E_AI_BASE_URL: ${E2E_AI_BASE_URL:-}
+      E2E_AI_KEY: ${E2E_AI_KEY:-}
+      E2E_AI_MODEL: ${E2E_AI_MODEL:-}
       E2E_NAS_ENABLED: ${NAS_HOST:+true}
     volumes:
       - ./e2e:/work/e2e

@@ -40,8 +40,25 @@ ENVIRONMENT_USER = "node"
 WORKSPACE_PATH = "/workspace"
 
 
-def _failure(message: str) -> DomainError:
-    return DomainError("provisioning_failed", message, None, 500)
+def _failure(message: str, step: str = "") -> DomainError:
+    """用意の失敗を作る。どの手順で失敗したかを、ログ用に持たせる。"""
+    error = DomainError("provisioning_failed", message, None, 500)
+    error.step = step  # type: ignore[attr-defined]
+    return error
+
+
+def _describe_cause(error: BaseException) -> str:
+    """失敗の原因を、ログに出せる形（例外の種類と、あれば HTTP の状態の番号）にする。
+
+    例外の文言には、渡した環境変数の値（キーやトークン）が入ることがあるので出さない。
+    """
+    parts = []
+    cause = error.__cause__
+    while cause is not None and len(parts) < 3:
+        status = getattr(cause, "status_code", None)
+        parts.append(type(cause).__name__ + (f"（状態 {status}）" if isinstance(status, int) else ""))
+        cause = cause.__cause__
+    return " ← ".join(parts) if parts else "原因の例外なし"
 
 
 class EnvironmentProvisioner:
@@ -118,7 +135,13 @@ class EnvironmentProvisioner:
         try:
             warnings = self._provision(environment_id, first, obsolete_volumes)
         except DomainError as error:
-            logger.error("環境 %d の用意に失敗しました: %s", environment_id, error.message)
+            logger.error(
+                "環境 %d の用意に失敗しました: %s（手順: %s、原因: %s）",
+                environment_id,
+                error.message,
+                getattr(error, "step", "") or "不明",
+                _describe_cause(error),
+            )
             self._update(environment_id, state="error", error_message=error.message)
             return
         except Exception as error:  # 想定していないエラーでも、環境を作成中のまま残さない
@@ -133,7 +156,7 @@ class EnvironmentProvisioner:
         with session_scope(self._sessions) as db:
             environment = db.get(Environment, environment_id)
             if environment is None:
-                raise _failure(START_FAILED)
+                raise _failure(START_FAILED, "環境の読み込み")
             owner_username = environment.owner.username
             set_name = environment.set_name
             subnet_index = environment.subnet_index
@@ -162,17 +185,17 @@ class EnvironmentProvisioner:
             if set_name:
                 entry = settings.find_skill_set(set_name)
                 if entry is None:
-                    raise _failure(SET_FAILED)
+                    raise _failure(SET_FAILED, "セットの定義の確認")
                 try:
                     version, first_prompt = self._skill_sets.apply_skill_set(entry, home_dir, workspace_dir)
                 except (GitError, OSError) as error:
-                    raise _failure(SET_FAILED) from error
+                    raise _failure(SET_FAILED, "セットの取得と配置") from error
                 self._update(environment_id, set_version=version)
             try:
                 self._docker.create_network(network, settings.subnet_for(subnet_index))
                 self.connect_core(environment_id)
             except DockerError as error:
-                raise _failure(START_FAILED) from error
+                raise _failure(START_FAILED, "ネットワークの作成") from error
             self._shares.add_share(environment_id)
         else:
             try:
@@ -180,7 +203,7 @@ class EnvironmentProvisioner:
                 self._docker.create_network(network, settings.subnet_for(subnet_index))
                 self.connect_core(environment_id)
             except DockerError as error:
-                raise _failure(START_FAILED) from error
+                raise _failure(START_FAILED, "古いコンテナの削除とネットワークの用意") from error
             for volume in obsolete_volumes:
                 try:
                     self._nas.remove_volume(volume)
@@ -196,7 +219,7 @@ class EnvironmentProvisioner:
             self._docker.create_container(spec)
             self._docker.start_container(container)
         except DockerError as error:
-            raise _failure(START_FAILED) from error
+            raise _failure(START_FAILED, "コンテナの作成と起動") from error
 
         client = self._claudecodeui(self.ui_url(environment_id))
         status = self._wait_for_ui(client)
@@ -218,10 +241,11 @@ class EnvironmentProvisioner:
                     token = client.login(owner_username, password)
                 client.complete_onboarding(token)
             except ClaudecodeuiError as error:
-                raise _failure(START_FAILED) from error
+                raise _failure(START_FAILED, "claudecodeui への利用者の登録") from error
             if first_prompt:
                 try:
-                    self.start_first_conversation(client, token, first_prompt)
+                    model = connection_values.get("ai_model") if connection_values.get("ai_mode") == "endpoint" else None
+                    self.start_first_conversation(client, token, first_prompt, model=model or None)
                 except ClaudecodeuiError as error:
                     logger.error("環境 %d の最初の会話を開始できませんでした: %s", environment_id, type(error).__name__)
                     first_conversation_failed = True
@@ -372,7 +396,7 @@ class EnvironmentProvisioner:
                 return client.get_auth_status()
             except ClaudecodeuiError as error:
                 if self._clock() >= deadline:
-                    raise _failure(START_FAILED) from error
+                    raise _failure(START_FAILED, "claudecodeui の起動待ち") from error
             self._sleep(2)
 
     def _nested_docker_started(self, container: str) -> bool:
@@ -383,13 +407,16 @@ class EnvironmentProvisioner:
             return False
         return result.exit_code == 0 and result.output.strip() == "ok"
 
-    def start_first_conversation(self, client: ClaudecodeuiClient, token: str, prompt: str) -> str:
+    def start_first_conversation(
+        self, client: ClaudecodeuiClient, token: str, prompt: str, model: Optional[str] = None
+    ) -> str:
         """API キーを作り、計画だけの扱いで最初の会話を始める。失敗したら、最長 120 秒の範囲で 3 回まで試す。
 
         Args:
             client: 環境の中の claudecodeui の連携ライブラリ。
             token: 画面のトークン。
             prompt: 最初の指示文。
+            model: 接続設定のモデルの名前。あれば、そのモデルで会話を始める。
 
         Returns:
             会話の識別子。
@@ -402,7 +429,7 @@ class EnvironmentProvisioner:
             try:
                 api_key = client.create_api_key(token, "applab-first-conversation")
                 return client.start_conversation(
-                    api_key, WORKSPACE_PATH, prompt, permission_mode="plan", timeout=remaining
+                    api_key, WORKSPACE_PATH, prompt, permission_mode="plan", timeout=remaining, model=model
                 )
             except ClaudecodeuiError:
                 # 起動した直後の claudecodeui は、会話の開始に一度失敗することがある。時間の範囲の中でやり直す

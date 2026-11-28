@@ -117,6 +117,14 @@ def test_会話の開始はAPIキーと作業フォルダと指示文と権限�
     assert body["stream"] is False
 
 
+def test_会話の開始でモデルを指定するとモデルの名前を送り_指定しなければ送らない():
+    recorder = Recorder(body={"success": True, "sessionId": "session-1"})
+    client_with(recorder).start_conversation("ck_abc", "/workspace", "指示", model="model-x")
+    assert recorder.json()["model"] == "model-x"
+    client_with(recorder).start_conversation("ck_abc", "/workspace", "指示")
+    assert "model" not in recorder.json()
+
+
 def test_会話の開始は指定した秒数まで待つ():
     recorder = Recorder(body={"success": True, "sessionId": "session-1"})
     client_with(recorder).start_conversation("ck_abc", "/workspace", "指示", timeout=120)

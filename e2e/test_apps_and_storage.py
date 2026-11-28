@@ -20,6 +20,7 @@ from conftest import (
     open_page,
     resume_environment,
     run_in_environment,
+    run_on_nas,
     smb_can_list,
     smb_path,
     smb_session,
@@ -276,66 +277,113 @@ def test_nas_mount_by_command(make_user: Callable[..., dict[str, str]], login: C
     api = Api(owner["username"], PASSWORD)
     environment = create_environment(api, unique("env"))
     env_id = environment["id"]
-    folder = unique("e2e")
+    folder, late = unique("e2e"), unique("e2e-late")
     assert run_in_environment(env_id, "echo keep > /workspace/keep.txt")[0] == 0
-
-    # 1. 一覧
-    assert run_in_environment(env_id, "nas-mount list") == (0, "マウントはありません\n")
-
-    # 2. アプリ用フォルダの中のフォルダを /mnt/nas/data に追加する
-    code, output = run_in_environment(env_id, f"nas-mount add {folder} /mnt/nas/data")
-    assert code == 0 and "環境を作り直します。会話が中断します" in output
-    _wait_recreated(api, env_id)
-
-    # 3. 作業フォルダのファイルが残り、NAS に読み書きできる（フォルダが無ければ接続できない扱いになる）
-    assert run_in_environment(env_id, "cat /workspace/keep.txt")[1].strip() == "keep"
-    detail = api.get(f"/api/environments/{env_id}").json()
+    # テスト用のフォルダを、NAS の検証用フォルダの下に作る（終わりに消す）
+    code, output = run_on_nas(f"mkdir -p {folder}/sub && echo from-nas > {folder}/seed.txt")
+    assert code == 0, output
     try:
-        if "NAS に接続できませんでした" not in detail["warnings"]:
-            assert run_in_environment(env_id, "echo nas > /mnt/nas/data/e2e.txt && cat /mnt/nas/data/e2e.txt")[1].strip() == "nas"
-        else:
-            assert run_in_environment(env_id, "touch /mnt/nas/data/x")[0] != 0
+        # 1. 一覧
+        assert run_in_environment(env_id, "nas-mount list") == (0, "マウントはありません\n")
 
-        # 4. 一覧のコマンドと、環境の詳細画面
+        # 2. アプリ用フォルダの中のフォルダを /mnt/nas/data に追加する
+        code, output = run_in_environment(env_id, f"nas-mount add {folder} /mnt/nas/data")
+        assert code == 0 and "環境を作り直します。会話が中断します" in output and "依頼を受け付けました" in output
+        _wait_recreated(api, env_id)
+
+        # 3. 作業フォルダのファイルが残り、NAS に読み書きできる
+        assert run_in_environment(env_id, "cat /workspace/keep.txt")[1].strip() == "keep"
+        assert api.get(f"/api/environments/{env_id}").json()["warnings"] == []
+        assert run_in_environment(env_id, "cat /mnt/nas/data/seed.txt")[1].strip() == "from-nas"
+        assert run_in_environment(env_id, "echo from-env > /mnt/nas/data/e2e.txt")[0] == 0
+        assert run_on_nas(f"cat {folder}/e2e.txt")[1].strip() == "from-env"
+
+        # 4. 一覧のコマンドと、環境の詳細画面に同じ内容が出る
         assert f"{folder}\t/mnt/nas/data\t読み書き" in run_in_environment(env_id, "nas-mount list")[1]
         page = login(owner)
         _open_detail(page, env_id)
         assert "/mnt/nas/data" in page.get_by_test_id("nas-row").first.inner_text()
 
-        # 5、6. 範囲の外と、決まりに合わないマウント先は断られ、環境は作り直されない
+        # 5、6. 範囲の外と、決まりに合わないマウント先は終了コード 1 で断られ、環境は作り直されない
         for arguments, reason in (
             ("../outside /mnt/nas/x", "アプリ用フォルダの外は指定できません"),
+            (f"{folder}/../.. /mnt/nas/x", "アプリ用フォルダの外は指定できません"),
             (f"{folder} /etc/x", "マウント先は /mnt/nas/ の下にしてください"),
             (f"{folder} /mnt/nas/data", "そのマウント先は使われています"),
         ):
             code, output = run_in_environment(env_id, f"nas-mount add {arguments}")
-            assert code == 1 and reason in output
-        assert api.get(f"/api/environments/{env_id}").json()["state"] == "running"
+            assert code == 1 and reason in output, (arguments, output)
+        detail = api.get(f"/api/environments/{env_id}").json()
+        assert detail["state"] == "running" and len(detail["nas_mounts"]) == 1
 
         # 7. 読み取りだけで別のフォルダを追加し、書き込みを試す
-        assert run_in_environment(env_id, f"nas-mount add {folder} /mnt/nas/ro --read-only")[0] == 0
+        assert run_in_environment(env_id, f"nas-mount add {folder}/sub /mnt/nas/ro --read-only")[0] == 0
         _wait_recreated(api, env_id)
+        assert run_in_environment(env_id, "ls /mnt/nas/ro")[0] == 0
         assert run_in_environment(env_id, "touch /mnt/nas/ro/x")[0] != 0
+        assert f"{folder}/sub\t/mnt/nas/ro\t読み取りだけ" in run_in_environment(env_id, "nas-mount list")[1]
+
+        # 10. NAS に接続できないマウント（NAS 側のフォルダがまだ無い）を含めて起動する
+        #     → 環境は稼働中になり、書き込みは失敗し、詳細画面に警告が出る
+        assert run_in_environment(env_id, f"nas-mount add {late} /mnt/nas/late")[0] == 0
+        _wait_recreated(api, env_id)
+        assert run_in_environment(env_id, "touch /mnt/nas/late/x")[0] != 0
+        assert run_in_environment(env_id, "ls -A /mnt/nas/late")[1].strip() == ""
+        _open_detail(page, env_id)
+        wait_until(lambda: page.get_by_test_id("detail-warning").count() >= 1, 10, what="警告の表示")
+        assert "NAS に接続できませんでした" in body_text(page)
+        assert run_in_environment(env_id, "cat /mnt/nas/data/e2e.txt")[1].strip() == "from-env"
+
+        # 11. 接続できるようにして、環境を停止して再開する → NAS に読み書きできる
+        assert run_on_nas(f"mkdir -p {late}")[0] == 0
+        stop_environment(api, env_id)
+        detail = resume_environment(api, env_id)
+        assert "NAS に接続できませんでした" not in detail["warnings"]
+        assert run_in_environment(env_id, "echo ok > /mnt/nas/late/late.txt && cat /mnt/nas/late/late.txt")[1].strip() == "ok"
 
         # 8. 6 件目を追加する
-        for index in range(3, 6):
+        for index in (4, 5):
             assert run_in_environment(env_id, f"nas-mount add {folder} /mnt/nas/m{index}")[0] == 0
             _wait_recreated(api, env_id)
         code, output = run_in_environment(env_id, f"nas-mount add {folder} /mnt/nas/m6")
         assert code == 1 and "マウントは 5 件までです" in output
 
         # 9. 環境の中で NAS の部署共通アカウントを探す → 見つからない
-        code, output = run_in_environment(env_id, "env; cat /proc/1/environ | tr '\\0' '\\n'; mount | grep cifs", user="root")
-        assert "NAS_PASSWORD" not in output and "NAS_USERNAME" not in output
+        #    部署共通アカウントの値を環境の中へ持ち込まないよう、環境の中の情報を取り出して、テストの側で探す
+        secrets = _nas_secrets()
+        code, output = run_in_environment(
+            env_id,
+            "env; cat /proc/1/environ | tr '\\0' '\\n'; cat /proc/mounts; "
+            "cat /home/node/.claude/settings.json /home/node/.git-credentials 2>/dev/null; "
+            "grep -rIh -i -e nas -e cifs -e smb /etc/fstab /etc/environment /run/applab 2>/dev/null",
+            user="root",
+        )
+        assert code == 0 or output
+        for name in ("NAS_PASSWORD", "NAS_USERNAME", "NAS_HOST"):
+            assert name not in output
+        assert secrets["password"] not in output
+        assert "password=" not in output
 
         # 12. /mnt/nas/data を解除する
-        assert run_in_environment(env_id, "nas-mount remove /mnt/nas/data")[0] == 0
+        code, output = run_in_environment(env_id, "nas-mount remove /mnt/nas/data")
+        assert code == 0 and "環境を作り直します。会話が中断します" in output
         _wait_recreated(api, env_id)
-        assert run_in_environment(env_id, "test -e /mnt/nas/data")[0] != 0
+        assert run_in_environment(env_id, "test -e /mnt/nas/data/e2e.txt")[0] != 0
+        assert "/mnt/nas/data" not in run_in_environment(env_id, "nas-mount list")[1]
         code, output = run_in_environment(env_id, "nas-mount remove /mnt/nas/data")
         assert code == 1 and "そのマウントはありません" in output
+        assert run_in_environment(env_id, "cat /workspace/keep.txt")[1].strip() == "keep"
     finally:
-        run_in_environment(env_id, "rm -f /mnt/nas/m3/e2e.txt")
+        # テストが NAS に作ったフォルダとファイルを消す
+        run_on_nas(f"rm -rf {folder} {late}")
+
+
+def _nas_secrets() -> dict[str, str]:
+    """NAS の部署共通アカウントを、基盤のコンテナから読む（環境の中に無いことを確かめるため）。"""
+    from conftest import _nas_settings
+
+    nas = _nas_settings()
+    return {"username": nas["NAS_USERNAME"], "password": nas["NAS_PASSWORD"]}
 
 
 def _start_compose_app(environment_id: int) -> None:
@@ -429,7 +477,14 @@ def test_nested_docker_after_recreation(make_user: Callable[..., dict[str, str]]
     assert "compose-app-ok" in _text_of(viewer, app["url"])
 
     # 4. NAS のフォルダのマウントを追加し、稼働中に戻ったら、何も操作せずに URL を開き、イメージの一覧を見る
-    assert run_in_environment(env_id, f"nas-mount add {unique('e2e')} /mnt/nas/data")[0] == 0
-    _wait_recreated(api, env_id)
-    wait_until(lambda: "compose-app-ok" in _text_of(viewer, app["url"]), 60, 2, "作り直しのあとのアプリの表示")
-    assert "busybox" in run_in_environment(env_id, "docker image ls")[1]
+    folder = unique("e2e")
+    assert run_on_nas(f"mkdir -p {folder}")[0] == 0
+    try:
+        assert run_in_environment(env_id, f"nas-mount add {folder} /mnt/nas/data")[0] == 0
+        _wait_recreated(api, env_id)
+        assert api.get(f"/api/environments/{env_id}").json()["warnings"] == []
+        wait_until(lambda: "compose-app-ok" in _text_of(viewer, app["url"]), 60, 2, "作り直しのあとのアプリの表示")
+        assert "busybox" in run_in_environment(env_id, "docker image ls")[1]
+        assert run_in_environment(env_id, "cd /workspace/capp && docker compose ps --status running -q | wc -l")[1].strip() == "2"
+    finally:
+        run_on_nas(f"rm -rf {folder}")

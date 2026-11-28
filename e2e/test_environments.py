@@ -11,6 +11,7 @@ from conftest import (
     MODE,
     PASSWORD,
     Api,
+    add_set_version,
     base_settings,
     body_text,
     can_connect,
@@ -33,6 +34,24 @@ from conftest import (
 NOT_OWNER = "この環境を操作する権限がありません"
 UPDATE_NOTICE = "セットに新しい版があります。使うには環境を作り直してください"
 COMMON_SKILLS = ("nas-mount", "app-publishing", "git-merge-request", "docker-compose-app")
+
+
+COUNT_AI_REPLIES = """
+import glob, json, os
+count = 0
+for path in glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl")):
+    for line in open(path, encoding="utf-8"):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if entry.get("type") != "assistant" or entry.get("isApiErrorMessage"):
+            continue
+        content = (entry.get("message") or {}).get("content") or []
+        if any(isinstance(part, dict) and part.get("type") == "text" and part.get("text", "").strip() for part in content):
+            count += 1
+print(count)
+"""
 
 
 def _row(page: Any, name: str) -> Any:
@@ -99,8 +118,9 @@ def test_environment_creation_with_set(make_user: Callable[..., dict[str, str]],
     assert status["user"]["user"]["username"] == user["username"]
     assert status["onboarding"].get("hasCompletedOnboarding") is True
     # 会話の記録が環境の利用者のフォルダにあり、画面の会話の一覧にも出る
-    code, sessions = run_in_environment(environment["id"], "ls ~/.claude/projects/*/ | grep -c jsonl")
-    assert code == 0 and int(sessions.strip()) >= 1
+    #   AI の返事（接続先のエラーではない文章）が、会話の記録に入っている
+    code, replies = run_in_environment(environment["id"], "python3 - <<'PYEOF'\n" + COUNT_AI_REPLIES + "\nPYEOF")
+    assert code == 0 and int(replies.strip()) >= 1, replies
     assert "workspace" in status["projects"]
     screen.close()
 
@@ -145,13 +165,11 @@ def test_announcements_and_set_update(make_user: Callable[..., dict[str, str]], 
         assert "メンテナンスのため停止します" in body_text(page)
 
         # 3. セットのリポジトリに新しい版を足し、基盤を起動し直して覚え書きを空にする
-        if MODE == "mock":
-            result = stack_container("mock-git").exec_run(["python", "mock_git_server.py", "add-version", "no-prompt"])
-            assert result.exit_code == 0, result.output
-            restart_platform()
-            page.reload()
-            _row(page, name).get_by_test_id("env-update-notice").wait_for()
-            assert UPDATE_NOTICE in _row(page, name).inner_text()
+        add_set_version("no-prompt")
+        restart_platform()
+        page.reload()
+        _row(page, name).get_by_test_id("env-update-notice").wait_for()
+        assert UPDATE_NOTICE in _row(page, name).inner_text()
 
         # 4. セットの URL を届かないものに変えて基盤を起動し直す → 印が出ず、エラーも表示されない
         for entry in settings["skill_sets"]:
@@ -284,7 +302,8 @@ def test_environment_operations(make_user: Callable[..., dict[str, str]], login:
     code, output = run_in_environment(second["id"], script)
     assert code == 0, output
     assert after.get(f"/api/environments/{second['id']}/unsaved-changes").json()["status"] == "clean"
-    page.reload()
+    # Caddy のコンテナを起動し直すとアドレスが変わる。ブラウザーが古いアドレスを覚えている間は待つ
+    wait_until(lambda: page.reload() is not None, 120, 3, "起動し直したあとの画面の読み込み")
     second_row = _row(page, second["name"])
     second_row.get_by_test_id("env-delete").click()
     page.get_by_test_id("delete-name-input").wait_for()

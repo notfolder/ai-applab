@@ -117,7 +117,13 @@ class ClaudecodeuiClient:
         self._request("POST", "/api/user/complete-onboarding", json={}, headers=self._bearer(token))
 
     def start_conversation(
-        self, api_key: str, project_path: str, message: str, permission_mode: str = "plan", timeout: float = 120.0
+        self,
+        api_key: str,
+        project_path: str,
+        message: str,
+        permission_mode: str = "plan",
+        timeout: float = 120.0,
+        model: Optional[str] = None,
     ) -> str:
         """会話を始める。応答は逐次で受けず、会話の識別子を受け取る。
 
@@ -127,20 +133,24 @@ class ClaudecodeuiClient:
             message: 指示文。
             permission_mode: 権限の扱い（既定は計画だけ）。
             timeout: 応答を待つ秒数。
+            model: 使うモデルの名前。空なら claudecodeui の既定（接続先に無い名前のことがある）。
 
         Returns:
             会話の識別子。
         """
+        payload: dict[str, Any] = {
+            "projectPath": project_path,
+            "message": message,
+            "provider": "claude",
+            "stream": False,
+            "permissionMode": permission_mode,
+        }
+        if model:
+            payload["model"] = model
         body = self._request(
             "POST",
             "/api/agent",
-            json={
-                "projectPath": project_path,
-                "message": message,
-                "provider": "claude",
-                "stream": False,
-                "permissionMode": permission_mode,
-            },
+            json=payload,
             headers={"x-api-key": api_key},
             timeout=timeout,
         )
