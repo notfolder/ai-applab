@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# isdd-setup commit-msg
+# issue の番号（書き方: #{番号}。設定値 commit.ref（既定値（作業の決まり github）））の無いコミットを拒否する。isdd-setup が生成し、再実行で上書きする。
+# マージと取り消し（Merge / Revert で始まるもの）は通す。git のテンプレートのコメント（「# 」で始まる行）は見ない。
+set -u
+msg="$(grep -v -e '^# ' -e '^#$' "$1")"
+case "$msg" in Merge*|Revert*) exit 0 ;; esac
+if printf '%s\n' "$msg" | grep -Eq -- '#[0-9]+'; then
+  exit 0
+fi
+echo "isdd: コミットメッセージに issue の番号（#{番号} の形）を入れてください。" >&2
+exit 1
