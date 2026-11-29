@@ -34,6 +34,7 @@ from applab.services.gate import GateService
 from applab.services.nas_mounts import NasMountService
 from applab.services.provisioner import EnvironmentProvisioner
 from applab.services.published_apps import PublishedAppService
+from applab.services.settings_command import SettingsCommandService
 from applab.services.shares import ShareService
 from applab.services.skill_sets import SkillSetService
 from applab.services.users import UserService
@@ -87,6 +88,10 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
     if "spawn" in overrides:
         environment_options["spawn"] = overrides["spawn"]
     environment_service = EnvironmentService(sessions, settings, provisioner, skill_sets, **environment_options)
+    users = UserService(sessions, hasher, shares, environment_service)
+    connection_settings = ConnectionSettingsService(sessions)
+    published_apps = PublishedAppService(sessions, settings)
+    nas_mounts = NasMountService(sessions, settings, environment_service)
     return SimpleNamespace(
         settings=settings,
         sessions=sessions,
@@ -97,11 +102,22 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
         skill_sets=skill_sets,
         provisioner=provisioner,
         environments=environment_service,
-        users=UserService(sessions, hasher, shares, environment_service),
-        connection_settings=ConnectionSettingsService(sessions),
-        published_apps=PublishedAppService(sessions, settings),
-        nas_mounts=NasMountService(sessions, settings, environment_service),
+        users=users,
+        connection_settings=connection_settings,
+        published_apps=published_apps,
+        nas_mounts=nas_mounts,
         gate=GateService(sessions, settings, session_manager, signer, claudecodeui),
+        settings_command=SettingsCommandService(
+            sessions,
+            environment_service,
+            provisioner,
+            skill_sets,
+            published_apps,
+            shares,
+            nas_mounts,
+            users,
+            connection_settings,
+        ),
     )
 
 

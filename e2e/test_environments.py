@@ -33,7 +33,7 @@ from conftest import (
 
 NOT_OWNER = "この環境を操作する権限がありません"
 UPDATE_NOTICE = "セットに新しい版があります。使うには環境を作り直してください"
-COMMON_SKILLS = ("nas-mount", "app-publishing", "git-merge-request", "docker-compose-app")
+COMMON_SKILLS = ("nas-mount", "app-publishing", "git-merge-request", "docker-compose-app", "platform-settings")
 
 
 COUNT_AI_REPLIES = """
@@ -74,7 +74,7 @@ def _create_by_screen(page: Any, name: str, set_name: str = "") -> None:
 
 
 def test_environment_creation_with_set(make_user: Callable[..., dict[str, str]], login: Callable[..., Any]) -> None:
-    """セットを選んで環境を作ると、セットが配置され、AI が先に話し始めていること。"""
+    """セットを選んで環境を作ると、セットが利用者の設定フォルダにだけ配置され、AI が先に話し始めていること。"""
     user = make_user("create")
     api = Api(user["username"], PASSWORD)
     name = unique("env")
@@ -124,9 +124,12 @@ def test_environment_creation_with_set(make_user: Callable[..., dict[str, str]],
     assert "workspace" in status["projects"]
     screen.close()
 
-    # 4. 環境の中で、セットの中身と共通のスキル 4 つが配置されているかを確かめる
-    assert run_in_environment(environment["id"], "test -f ~/.claude/skills/sample-skill/SKILL.md")[0] == 0
-    assert "テスト用のセット" in run_in_environment(environment["id"], "cat /workspace/CLAUDE.md")[1]
+    # 4. 環境の中で、セットのスキルと CLAUDE.md が利用者の設定フォルダにあり、共通のスキル 5 つがあり、
+    #    作業フォルダの中身が空であることを確かめる（セットのリポジトリには workspace/ もある）
+    assert run_in_environment(environment["id"], "test -f /home/node/.claude/skills/sample-skill/SKILL.md")[0] == 0
+    assert "テスト用のセット" in run_in_environment(environment["id"], "cat /home/node/.claude/CLAUDE.md")[1]
+    code, listing = run_in_environment(environment["id"], "ls -A /workspace")
+    assert code == 0 and listing.strip() == "", listing
     for skill in COMMON_SKILLS:
         assert run_in_environment(environment["id"], f"test -f ~/.claude/skills/{skill}/SKILL.md")[0] == 0, skill
 

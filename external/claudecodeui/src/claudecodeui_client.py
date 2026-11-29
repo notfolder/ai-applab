@@ -116,6 +116,34 @@ class ClaudecodeuiClient:
         """
         self._request("POST", "/api/user/complete-onboarding", json={}, headers=self._bearer(token))
 
+    def get_user_preferences(self, token: str) -> dict[str, Any]:
+        """利用者の設定を取得する。
+
+        Args:
+            token: 画面のトークン。
+
+        Returns:
+            利用者の設定（応答の ``preferences``）。設定が無ければ空の辞書。
+        """
+        body = self._request("GET", "/api/user/preferences", headers=self._bearer(token))
+        preferences = body.get("preferences")
+        if preferences is None:
+            return {}
+        if not isinstance(preferences, dict):
+            raise ClaudecodeuiError("claudecodeui の応答に利用者の設定がありません")
+        return preferences
+
+    def update_user_preferences(self, token: str, changes: dict[str, Any]) -> None:
+        """利用者の設定のうち、渡した項目だけを書き換える。
+
+        Args:
+            token: 画面のトークン。
+            changes: 書き換える項目（例: ``{"userLanguage": "ja"}``）。
+        """
+        body = self._request("PATCH", "/api/user/preferences", json=changes, headers=self._bearer(token))
+        if body.get("success") is not True:
+            raise ClaudecodeuiError("claudecodeui が利用者の設定を書き換えませんでした")
+
     def start_conversation(
         self,
         api_key: str,

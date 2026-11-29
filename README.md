@@ -53,7 +53,10 @@ flowchart LR
 1. 「個人設定」で、AI の接続方式（接続先の URL とキーを指定するか、月額契約にログインするか）と、Git の接続先を登録する。
 2. 「環境を作る」で、名前とセットを決めて環境を作る。稼働中になったら「開く」で環境の画面（claudecodeui）が開く。
 3. 環境の「詳細」で、公開アプリの登録（名前とポート番号）、開ける人の指定、SMB 共有の権限の指定を行う。
-4. NAS のフォルダは、環境の中で `nas-mount add <NAS 側のフォルダ> /mnt/nas/<名前>` を実行して頼む（環境が作り直される）。
+4. NAS のフォルダは、環境の中で `applab nas add <NAS 側のフォルダ> /mnt/nas/<名前>` を実行して頼む（環境が作り直される）。
+5. 環境の中の AI に頼めば、AI が `applab` コマンドで、持ち主が画面でできる操作（公開アプリの登録と取り下げ、開ける人と SMB 共有の権限の指定、環境の作成・停止・再開・削除、NAS のマウント、接続設定とパスワードの変更、管理者なら利用者の管理）を、持ち主の立場で基盤に頼む。使い方は環境の中の共通のスキル `platform-settings` にあり、`applab` を引数なしで実行しても表示される。
+   - キー、アクセストークン、パスワードは、会話やコマンドの引数に書かず、アプリの Git リポジトリの最上位の `.env`（通常は作業フォルダ `/workspace` の直下の `.env`）に書き、`.gitignore` に `.env` を足す。変数の名前は `APPLAB_AI_KEY`、`APPLAB_GIT_TOKEN`、`APPLAB_CURRENT_PASSWORD`、`APPLAB_NEW_PASSWORD`、`APPLAB_TEMP_PASSWORD`。`.env` は SMB 共有には出ない。
+   - 1 つの環境では 1 つのアプリだけを作り、作業フォルダ（`/workspace`）そのものをアプリの Git リポジトリにする。2 つ目のアプリは別の環境で作る。
 
 ## 設定の変更
 
@@ -62,7 +65,7 @@ flowchart LR
 | セットの一覧、基盤からの連絡、環境の数の上限、環境 1 つのメモリと CPU の上限、公開アプリの数の上限、権限の扱いの既定 | `config/settings.yaml` | `docker compose restart applab` |
 | ホスト名、ポートの範囲、公開するアドレス、HTTPS の証明書、NAS の接続先、セットのリポジトリのアクセストークン | `.env` | `docker compose up -d` |
 
-- セットは、Git リポジトリの `claude/`（環境の利用者の `~/.claude/` へ）、`workspace/`（作業フォルダの直下へ）、`first-prompt.md`（最初の指示文）を、環境を作るときに 1 度だけ取り込む。
+- セットは、Git リポジトリの `claude/`（環境の利用者の `~/.claude/` へ）と `first-prompt.md`（最初の指示文）を、環境を作るときに 1 度だけ取り込む。作業フォルダには何も置かず、環境を作った直後の作業フォルダは空になる。
 - isdd のセットは `sets/isdd/publish.sh` で組み立てる（`sets/isdd/README.md`）。
 
 ### AI でセットを作る

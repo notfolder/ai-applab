@@ -1,3 +1,0 @@
-#!/bin/sh
-# NAS のマウントの追加、解除、一覧を基盤に頼むコマンドの入口
-exec python3 /usr/local/lib/applab/nas_mount.py "$@"

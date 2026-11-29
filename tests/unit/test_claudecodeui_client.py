@@ -145,6 +145,39 @@ def test_会話の識別子が返らなければ失敗にする(body):
         client_with(Recorder(body=body)).start_conversation("ck_abc", "/workspace", "指示")
 
 
+def test_利用者の設定の取得は画面のトークンを付けて呼び設定を返す():
+    recorder = Recorder(body={"success": True, "preferences": {"userLanguage": "ja", "theme": "dark"}})
+    assert client_with(recorder).get_user_preferences("screen-token") == {"userLanguage": "ja", "theme": "dark"}
+    assert recorder.last.method == "GET"
+    assert recorder.last.url.path == "/api/user/preferences"
+    assert recorder.last.headers["authorization"] == "Bearer screen-token"
+
+
+def test_利用者の設定が無ければ空の辞書を返す():
+    assert client_with(Recorder(body={"success": True})).get_user_preferences("t") == {}
+    assert client_with(Recorder(body={"success": True, "preferences": None})).get_user_preferences("t") == {}
+
+
+def test_利用者の設定が辞書でなければ失敗にする():
+    with pytest.raises(ClaudecodeuiError):
+        client_with(Recorder(body={"success": True, "preferences": "ja"})).get_user_preferences("t")
+
+
+def test_利用者の設定の書き換えは渡した項目だけを送る():
+    recorder = Recorder(body={"success": True, "preferences": {"userLanguage": "ja"}})
+    assert client_with(recorder).update_user_preferences("screen-token", {"userLanguage": "ja"}) is None
+    assert recorder.last.method == "PATCH"
+    assert recorder.last.url.path == "/api/user/preferences"
+    assert recorder.last.headers["authorization"] == "Bearer screen-token"
+    assert recorder.json() == {"userLanguage": "ja"}
+
+
+@pytest.mark.parametrize("body", [{}, {"success": False}, {"success": "true"}])
+def test_利用者の設定の書き換えで成功が返らなければ失敗にする(body):
+    with pytest.raises(ClaudecodeuiError):
+        client_with(Recorder(body=body)).update_user_preferences("t", {"userLanguage": "ja"})
+
+
 CALLS = [
     lambda c: c.get_auth_status(),
     lambda c: c.register_user("taro", "ui-password"),
@@ -152,6 +185,8 @@ CALLS = [
     lambda c: c.create_api_key("screen-token", "first"),
     lambda c: c.complete_onboarding("screen-token"),
     lambda c: c.start_conversation("ck_abc", "/workspace", "指示"),
+    lambda c: c.get_user_preferences("screen-token"),
+    lambda c: c.update_user_preferences("screen-token", {"userLanguage": "ja"}),
 ]
 
 

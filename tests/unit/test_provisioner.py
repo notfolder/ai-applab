@@ -188,12 +188,80 @@ def test_NASの部署共通アカウントは環境の環境変数にもマウ�
 def test_初回の作成でclaudecodeuiに利用者を登録し初回の案内を完了にする(platform, owner):
     environment_id = platform.create_environment(owner)
     assert platform.ui.urls[0] == f"http://{platform.container(environment_id)}:3001"
-    assert platform.ui.names() == ["get_auth_status", "register_user", "complete_onboarding"]
+    assert platform.ui.names() == ["get_auth_status", "register_user", "complete_onboarding", "update_user_preferences"]
     registered = platform.ui.calls[1]
     password = platform.row(environment_id)["ui_password"]
     assert registered == ("register_user", "taro", password)
     assert len(password) >= 16
     assert platform.ui.calls[2] == ("complete_onboarding", platform.ui.ui_token)
+
+
+def test_初回の作成で利用者の登録のあと最初の会話の前に画面の言語を書き込む(platform, owner):
+    environment_id = platform.services.environments.create_environment(owner, "lang-env", SET_NAME, ui_language="ja")[
+        "id"
+    ]
+    names = platform.ui.names()
+    assert names.index("complete_onboarding") < names.index("update_user_preferences") < names.index("create_api_key")
+    written = platform.ui.calls[names.index("update_user_preferences")]
+    assert written == ("update_user_preferences", platform.ui.ui_token, {"userLanguage": "ja"})
+    assert platform.row(environment_id)["state"] == "running"
+
+
+def test_言語を省いた作成では英語を書き込む(platform, owner):
+    platform.create_environment(owner)
+    assert ("update_user_preferences", platform.ui.ui_token, {"userLanguage": "en"}) in platform.ui.calls
+
+
+def test_画面の言語を書き込めなくても警告を立てずに稼働中にする(platform, owner):
+    platform.ui.errors["update_user_preferences"] = ClaudecodeuiError("claudecodeui がエラーを返しました（500）")
+    environment_id = platform.services.environments.create_environment(owner, "lang-env", SET_NAME, ui_language="ja")[
+        "id"
+    ]
+    row = platform.row(environment_id)
+    assert (row["state"], row["error_message"]) == ("running", None)
+    assert warnings_of(platform, environment_id) == (False, False, False)
+    assert "start_conversation" in platform.ui.names()
+
+
+def test_再開と作り直しでは画面の言語を書き込まない(platform, owner):
+    environment_id = platform.create_environment(owner)
+    platform.services.environments.stop_environment(owner, environment_id)
+    before = len(platform.ui.calls)
+    platform.services.environments.resume_environment(owner, environment_id)
+    add_mount(platform, environment_id)
+    assert platform.row(environment_id)["state"] == "running"
+    assert "update_user_preferences" not in [call[0] for call in platform.ui.calls[before:]]
+
+
+def test_環境の画面の言語を記録してあるパスワードでログインして読む(platform, owner):
+    environment_id = platform.services.environments.create_environment(owner, "lang-env", ui_language="ja")["id"]
+    before = len(platform.ui.calls)
+    assert platform.services.provisioner.read_ui_language(environment_id) == "ja"
+    password = platform.row(environment_id)["ui_password"]
+    assert platform.ui.calls[before] == ("login", "taro", password)
+    assert platform.ui.calls[before + 1] == ("get_user_preferences", platform.ui.ui_token)
+    assert platform.ui.urls[-1] == f"http://{platform.container(environment_id)}:3001"
+
+
+def test_環境の画面の言語が無いか一覧に無ければ英語と読む(platform, owner):
+    environment_id = platform.create_environment(owner)
+    platform.ui.preferences.clear()
+    assert platform.services.provisioner.read_ui_language(environment_id) == "en"
+    platform.ui.preferences["userLanguage"] = "th"
+    assert platform.services.provisioner.read_ui_language(environment_id) == "en"
+    platform.ui.preferences["userLanguage"] = "zh-TW"
+    assert platform.services.provisioner.read_ui_language(environment_id) == "zh-TW"
+
+
+@pytest.mark.parametrize("method", ["login", "get_user_preferences"])
+def test_環境の画面の言語を読めなければ英語と読む(platform, owner, method):
+    environment_id = platform.services.environments.create_environment(owner, "lang-env", ui_language="ja")["id"]
+    platform.ui.errors[method] = ClaudecodeuiError("claudecodeui に接続できません")
+    assert platform.services.provisioner.read_ui_language(environment_id) == "en"
+
+
+def test_無い環境の画面の言語は英語と読む(platform):
+    assert platform.services.provisioner.read_ui_language(999) == "en"
 
 
 def test_claudecodeuiのパスワードは環境ごとに違う乱数(platform, owner):
@@ -235,15 +303,15 @@ def test_セットを選ぶと設定のURLとブランチとトークンで取�
     assert (row["state"], row["set_name"], row["set_version"]) == ("running", SET_NAME, COMMIT_A)
 
 
-def test_セットの中身をリポジトリの置き方に従って配置する(platform, owner):
+def test_セットの中身を利用者の設定フォルダにだけ配置し作業フォルダは空のまま(platform, owner):
+    assert "workspace/README.md" in platform.git.files
     environment_id = platform.create_environment(owner, "with-set", SET_NAME)
     home = home_of(platform, environment_id)
     workspace = workspace_of(platform, environment_id)
     assert read(os.path.join(home, ".claude", "skills", "demo", "SKILL.md")) == "デモのスキル"
-    assert read(os.path.join(workspace, "README.md")) == "はじめに"
-    assert not os.path.exists(os.path.join(workspace, "first-prompt.md"))
-    assert not os.path.exists(os.path.join(workspace, "workspace"))
+    assert os.listdir(workspace) == []
     assert not os.path.exists(os.path.join(home, "first-prompt.md"))
+    assert not os.path.exists(os.path.join(home, "workspace"))
     assert read(os.path.join(home, ".claude", "skills", "platform-guide", "SKILL.md")) == "基盤の使い方"
 
 
@@ -269,11 +337,12 @@ def test_最初の指示文があればAPIキーを作り計画だけの扱い�
         "get_auth_status",
         "register_user",
         "complete_onboarding",
+        "update_user_preferences",
         "create_api_key",
         "start_conversation",
     ]
-    assert platform.ui.calls[3][1] == platform.ui.ui_token
-    _name, api_key, project_path, message, permission_mode, timeout = platform.ui.calls[4]
+    assert platform.ui.calls[4][1] == platform.ui.ui_token
+    _name, api_key, project_path, message, permission_mode, timeout = platform.ui.calls[5]
     assert api_key == platform.ui.api_key
     assert project_path == "/workspace"
     assert message == "要件を聞き取ってください"

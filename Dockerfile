@@ -30,7 +30,9 @@ COPY requirements-dev.txt .
 RUN pip install --no-cache-dir -r requirements-dev.txt
 COPY environment/ /app/environment/
 COPY tests/ /app/tests/
-ENV PYTHONPATH=/app/src:/app/external/docker/src:/app/external/claudecodeui/src:/app/external/nas/src:/app/external/skill-set-repository/src:/app/environment/tools \
+# 環境の中のコマンド（environment/tools）は、基盤のパッケージと同じ名前の applab.py を含むので PYTHONPATH に入れない。
+# テストがファイルの場所から読み込む
+ENV PYTHONPATH=/app/src:/app/external/docker/src:/app/external/claudecodeui/src:/app/external/nas/src:/app/external/skill-set-repository/src \
     PYTHONDONTWRITEBYTECODE=1
 CMD ["pytest", "tests"]
 

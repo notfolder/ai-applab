@@ -1,0 +1,3 @@
+#!/bin/sh
+# 持ち主が基盤の画面でできる操作を、持ち主の立場で基盤に頼むコマンドの入口
+exec python3 /usr/local/lib/applab/applab.py "$@"

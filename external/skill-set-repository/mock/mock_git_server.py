@@ -24,6 +24,8 @@ SETS = {
     "with-prompt": {
         "claude/skills/sample-skill/SKILL.md": "---\nname: sample-skill\ndescription: テスト用のスキル\n---\nテスト用のスキルです。\n",
         "claude/settings.json": '{"hooks": {"SessionStart": []}}\n',
+        "claude/CLAUDE.md": "# テスト用のセット\n\n利用者の設定フォルダに置く指示です。\n",
+        # 基盤が読まないことを確かめるためのフォルダ（作業フォルダには置かれない）
         "workspace/CLAUDE.md": "# テスト用のセット\n\nこの作業フォルダは、テスト用のセットで用意しました。\n",
         "first-prompt.md": "要件定義を始めてください。まず、利用者に作りたいアプリを質問してください。\n",
     },

@@ -1,4 +1,4 @@
-"""セットの処理。セットを取得して環境のフォルダに配置し、新しい版があるかを答える。"""
+"""セットの処理。セットを取得して環境の利用者の設定フォルダに配置し、新しい版があるかを答える。"""
 
 import logging
 import os
@@ -31,7 +31,7 @@ def chown_tree(path: str, uid: int = ENVIRONMENT_UID) -> None:
 
 
 class SkillSetService:
-    """セットを取得して環境のフォルダに配置し、新しい版があるかを答える。"""
+    """セットを取得して環境の利用者の設定フォルダに配置し、新しい版があるかを答える。"""
 
     def __init__(
         self, settings: Settings, git: GitRepositoryClient, clock: Callable[[], float] = time.monotonic
@@ -52,16 +52,16 @@ class SkillSetService:
         """作成画面に出すセットの一覧（名前と説明）を返す。"""
         return [{"name": entry.name, "description": entry.description} for entry in self._settings.skill_sets]
 
-    def apply_skill_set(self, entry: SkillSetEntry, home_dir: str, workspace_dir: str) -> tuple[str, Optional[str]]:
-        """セットを基盤の一時フォルダに取得し、リポジトリの中の置き方に従って環境のフォルダへ複製する。
+    def apply_skill_set(self, entry: SkillSetEntry, home_dir: str) -> tuple[str, Optional[str]]:
+        """セットを基盤の一時フォルダに取得し、リポジトリの中の置き方に従って利用者の設定フォルダへ複製する。
 
-        ``claude/`` の中身を利用者の設定フォルダへ、``workspace/`` の中身を作業フォルダの直下へ配置し、
-        ``first-prompt.md`` を最初の指示文として読む。どれも無ければ飛ばす。
+        ``claude/`` の中身を利用者の設定フォルダ（``~/.claude/``）へ配置し、``first-prompt.md`` を最初の指示文として
+        読む。どちらも無ければ飛ばす。リポジトリのほかのファイルとフォルダ（作業フォルダ用のフォルダを含む）は読まず、
+        作業フォルダには何も置かない。
 
         Args:
             entry: セットの定義。
             home_dir: 環境の利用者のホームのフォルダ（基盤から見た場所）。
-            workspace_dir: 環境の作業フォルダ（基盤から見た場所）。
 
         Returns:
             取り込んだコミットの識別子と、最初の指示文（無ければ None）。
@@ -77,10 +77,6 @@ class SkillSetService:
                 claude_target = os.path.join(home_dir, ".claude")
                 shutil.copytree(claude_source, claude_target, symlinks=True, dirs_exist_ok=True)
                 chown_tree(claude_target)
-            workspace_source = os.path.join(checkout, "workspace")
-            if os.path.isdir(workspace_source):
-                shutil.copytree(workspace_source, workspace_dir, symlinks=True, dirs_exist_ok=True)
-                chown_tree(workspace_dir)
             first_prompt: Optional[str] = None
             prompt_file = os.path.join(checkout, FIRST_PROMPT_FILE)
             if os.path.isfile(prompt_file):

@@ -78,7 +78,33 @@ def test_セットを選んで作成するとセットを配置して稼働中�
     detail = taro.get(f"/api/environments/{environment_id}").json()
     assert (detail["state"], detail["set_name"], detail["warnings"]) == ("running", SET_NAME, [])
     assert platform.row(environment_id)["set_version"] == COMMIT_A
-    assert os.path.isfile(os.path.join(platform.settings.workspaces_dir, str(environment_id), "README.md"))
+    home = os.path.join(platform.settings.env_state_dir, str(environment_id), "home")
+    assert os.path.isfile(os.path.join(home, ".claude", "skills", "demo", "SKILL.md"))
+    assert os.listdir(os.path.join(platform.settings.workspaces_dir, str(environment_id))) == []
+
+
+def written_language(platform):
+    """最後に claudecodeui の利用者の設定へ書き込んだ言語。"""
+    return [call[2] for call in platform.ui.calls if call[0] == "update_user_preferences"][-1]["userLanguage"]
+
+
+@pytest.mark.parametrize(
+    ("header", "language"),
+    [("ja-JP", "ja"), ("ja-JP,ja;q=0.9,en-US;q=0.8", "ja"), ("en-US,en;q=0.9", "en"), ("th", "en"), ("zh-TW", "zh-TW")],
+)
+def test_作成ではブラウザが希望する言語から環境の画面の言語を決める(platform, taro, header, language):
+    response = taro.post("/api/environments", json={"name": "lang-env"}, headers={"Accept-Language": header})
+    assert response.status_code == 200, response.text
+    assert written_language(platform) == language
+
+
+def test_ブラウザが希望する言語が無ければ英語にする(platform, taro):
+    response = taro.post("/api/environments", json={"name": "lang-env"})
+    assert response.status_code == 200, response.text
+    assert written_language(platform) == "en"
+    response = taro.post("/api/environments", json={"name": "lang-env2"}, headers={"Accept-Language": ""})
+    assert response.status_code == 200, response.text
+    assert written_language(platform) == "en"
 
 
 def test_セットの名前は空でもよい(platform, taro):

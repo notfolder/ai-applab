@@ -1,11 +1,12 @@
-"""環境 API。連絡の一覧、セットの一覧、環境の一覧・作成・詳細・停止・再開、削除の前の確認、削除。"""
+"""環境 API。連絡の一覧、セットの一覧、環境の一覧・作成（ブラウザが希望する言語を受け取る）・詳細・停止・再開、削除の前の確認、削除。"""
 
 from types import SimpleNamespace
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, Request
 
 from applab.api.dependencies import get_current_user, get_services, require_same_origin
+from applab.services.ui_language import choose_ui_language
 
 router = APIRouter(prefix="/api", dependencies=[Depends(require_same_origin)])
 
@@ -41,13 +42,17 @@ def list_environments(
 
 @router.post("/environments")
 def create_environment(
+    request: Request,
     payload: dict[str, Any] = Body(default_factory=dict),
     user: dict[str, Any] = Depends(get_current_user),
     services: SimpleNamespace = Depends(get_services),
 ) -> dict[str, Any]:
-    """環境の作成を受け付ける。"""
+    """環境の作成を受け付ける。環境の画面の言語は、ブラウザが希望する言語（``Accept-Language``）から決める。"""
     result: dict[str, Any] = services.environments.create_environment(
-        user["id"], payload.get("name"), payload.get("set_name")
+        user["id"],
+        payload.get("name"),
+        payload.get("set_name"),
+        ui_language=choose_ui_language(request.headers.get("accept-language")),
     )
     return result
 

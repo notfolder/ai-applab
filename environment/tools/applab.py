@@ -1,0 +1,540 @@
+"""環境の中から、持ち主が基盤の画面でできる操作を、持ち主の立場で基盤に頼むコマンド ``applab``。
+
+``applab <まとまり> <操作> [引数] [オプション]`` の形で使う。標準ライブラリだけで書く。基盤の内部の URL と
+環境の合言葉は、環境変数 ``APPLAB_INTERNAL_URL`` と ``APPLAB_ENV_TOKEN`` から読む。秘密は引数で受け取らず、
+Git リポジトリの最上位の ``.env`` から読む（``applab_secrets``）。
+"""
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Callable, Optional, Sequence, TextIO
+
+import applab_secrets
+
+USAGE = """使い方:
+  applab app list [--env <環境>]
+  applab app add <名前> <ポート番号> [--env <環境>]
+  applab app remove <名前> [--env <環境>]
+  applab viewer list <公開アプリ> [--env <環境>]
+  applab viewer add <公開アプリ> <ユーザー名> [--env <環境>]
+  applab viewer remove <公開アプリ> <ユーザー名> [--env <環境>]
+  applab viewer scope <公開アプリ> all|selected [--env <環境>]
+  applab share show [--env <環境>]
+  applab share set <ユーザー名> read|readwrite [--env <環境>]
+  applab share remove <ユーザー名> [--env <環境>]
+  applab env list
+  applab env show [--env <環境>]
+  applab env create <名前> [--set <セット>]
+  applab env stop [--env <環境>]
+  applab env resume --env <環境>
+  applab env delete [--env <環境>] [--yes]
+  applab nas list [--env <環境>]
+  applab nas add <NAS 側のフォルダ> <マウント先> [--read-only] [--env <環境>]
+  applab nas remove <マウント先> [--env <環境>]
+  applab set list
+  applab settings show
+  applab settings ai --mode endpoint --url <URL> [--model <モデル名>]
+  applab settings ai --mode subscription
+  applab settings git --kind gitlab|github --host <ホスト名> --name <名前> --email <メールアドレス>
+  applab settings git --kind none
+  applab password
+  applab user list
+  applab user add <ユーザー名> <表示名> [--admin]
+  applab user disable <ユーザー名> [--yes]
+  applab user enable <ユーザー名>
+  applab user reset-password <ユーザー名>
+秘密（キー、アクセストークン、パスワード）は、Git リポジトリの最上位の .env に書く。"""
+
+TOKEN_HEADER = "X-Applab-Env-Token"
+TIMEOUT_SECONDS = 30
+UNREACHABLE = "基盤に接続できません"
+ACCEPTED = "依頼を受け付けました"
+STOP_NOTICE = "環境を停止します。会話が中断します"
+DELETE_NOTICE = "環境を削除します。会話が中断します"
+RECREATE_NOTICE = "環境を作り直します。会話が中断します"
+DELETE_CONFIRM = "削除すると戻せません。削除するときは --yes を付けて実行し直してください"
+UNSAVED_NOTICES = {
+    "unsaved": "Git に保管していない変更があります。削除すると戻せません",
+    "unknown": "Git に保管していない変更があるかを確認できません",
+}
+DISABLE_CONFIRM = "無効化すると、その利用者はログインできず、環境が停止します。無効化するときは --yes を付けて実行し直してください"
+SETTINGS_CHANGED = "接続設定を変えました。環境を停止して再開すると反映されます"
+NO_APP = "その公開アプリはありません"
+NOT_REGISTERED = "未登録"
+
+VALUE_OPTIONS = ("--env", "--set", "--mode", "--url", "--model", "--kind", "--host", "--name", "--email")
+FLAG_OPTIONS = ("--yes", "--read-only", "--admin")
+
+VISIBILITY_LABELS = {"all": "登録者全員", "specified": "指定した人だけ"}
+PERMISSION_LABELS = {"read": "読み取りだけ", "write": "読み書き"}
+STATE_LABELS = {"creating": "作成中", "running": "稼働中", "stopped": "停止中", "error": "エラー"}
+ROLE_LABELS = {"admin": "管理者", "user": "利用者"}
+AI_MODE_LABELS = {"endpoint": "接続先を指定", "subscription": "月額契約にログイン"}
+GIT_KIND_LABELS = {"gitlab": "GitLab", "github": "GitHub"}
+
+
+def call_platform(method: str, path: str, payload: Optional[dict] = None, query: Optional[dict] = None) -> Any:
+    """基盤の環境の中のコマンド専用の API を呼ぶ。
+
+    Args:
+        method: HTTP のメソッド。
+        path: ``/internal`` から始まるパス。
+        payload: JSON で送る内容。
+        query: URL に付ける項目。
+
+    Returns:
+        応答の JSON。
+
+    Raises:
+        RuntimeError: API がエラーを返した（その文言を持つ）か、基盤に届かなかったとき。
+    """
+    base = os.environ.get("APPLAB_INTERNAL_URL", "").rstrip("/")
+    url = base + path
+    if query:
+        url += "?" + urllib.parse.urlencode(query)
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    try:
+        request = urllib.request.Request(url, data=data, method=method)
+        request.add_header(TOKEN_HEADER, os.environ.get("APPLAB_ENV_TOKEN", ""))
+        if data is not None:
+            request.add_header("Content-Type", "application/json")
+        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+            body = response.read().decode("utf-8")
+            return json.loads(body) if body else None
+    except urllib.error.HTTPError as error:
+        try:
+            message = json.loads(error.read().decode("utf-8")).get("message")
+        except (ValueError, AttributeError):
+            message = None
+        raise RuntimeError(message or UNREACHABLE) from error
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        raise RuntimeError(UNREACHABLE) from error
+
+
+class _UsageError(Exception):
+    pass
+
+
+def _parse(args: Sequence[str]) -> tuple[list[str], dict[str, Any]]:
+    """引数を、位置の引数とオプションに分ける。知らないオプションや値の無いオプションは使い方の誤りにする。"""
+    positional: list[str] = []
+    options: dict[str, Any] = {}
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in FLAG_OPTIONS:
+            options[arg] = True
+        elif arg in VALUE_OPTIONS:
+            if index + 1 >= len(args) or args[index + 1] in VALUE_OPTIONS + FLAG_OPTIONS:
+                raise _UsageError()
+            options[arg] = args[index + 1]
+            index += 1
+        elif arg.startswith("--"):
+            raise _UsageError()
+        else:
+            positional.append(arg)
+        index += 1
+    return positional, options
+
+
+def _expect(positional: Sequence[str], options: dict[str, Any], count: int, allowed: Sequence[str] = ()) -> None:
+    if len(positional) != count or any(name not in allowed for name in options):
+        raise _UsageError()
+
+
+def _env_query(options: dict[str, Any]) -> Optional[dict[str, str]]:
+    return {"env": options["--env"]} if options.get("--env") else None
+
+
+def _is_caller(options: dict[str, Any]) -> bool:
+    """対象がコマンドを実行した環境かを答える。``--env`` が無いか、自分の環境の名前と同じなら True。"""
+    name = options.get("--env")
+    if not name:
+        return True
+    own = call_platform("GET", "/internal/self") or {}
+    return bool(own.get("environment") == name)
+
+
+def _value(value: Any) -> str:
+    return str(value) if value not in (None, "") else NOT_REGISTERED
+
+
+def _find_app(options: dict[str, Any], name: str) -> dict:
+    for app in call_platform("GET", "/internal/apps", query=_env_query(options)) or []:
+        if app.get("name") == name:
+            return dict(app)
+    raise RuntimeError(NO_APP)
+
+
+def _secrets(names: Sequence[str]) -> dict[str, str]:
+    return applab_secrets.read_dotenv_secrets(names)
+
+
+# ---- まとまりごとの操作 ----
+
+
+def _app(action: str, positional: list[str], options: dict[str, Any], out: TextIO) -> int:
+    query = _env_query(options)
+    if action == "list":
+        _expect(positional, options, 0, ("--env",))
+        apps = call_platform("GET", "/internal/apps", query=query) or []
+        if not apps:
+            print("公開アプリはありません", file=out)
+        for app in apps:
+            row = [app.get("name", ""), app.get("internal_port", ""), app.get("url", "")]
+            row.append(VISIBILITY_LABELS.get(app.get("visibility"), app.get("visibility", "")))
+            print("\t".join(str(item) for item in row), file=out)
+        return 0
+    if action == "add":
+        _expect(positional, options, 2, ("--env",))
+        port: Any = positional[1]
+        try:
+            port = int(port)
+        except ValueError:
+            pass
+        app = call_platform("POST", "/internal/apps", {"name": positional[0], "port": port}, query) or {}
+        print(f"公開アプリを登録しました\t{app.get('url', '')}", file=out)
+        return 0
+    if action == "remove":
+        _expect(positional, options, 1, ("--env",))
+        call_platform("DELETE", "/internal/apps/" + urllib.parse.quote(positional[0], safe=""), query=query)
+        print("公開アプリを取り下げました", file=out)
+        return 0
+    raise _UsageError()
+
+
+def _viewer(action: str, positional: list[str], options: dict[str, Any], out: TextIO) -> int:
+    query = _env_query(options)
+    if action == "list":
+        _expect(positional, options, 1, ("--env",))
+        app = _find_app(options, positional[0])
+        print(VISIBILITY_LABELS.get(app.get("visibility"), str(app.get("visibility", ""))), file=out)
+        for viewer in app.get("viewers") or []:
+            print(viewer.get("username", ""), file=out)
+        return 0
+    if action not in ("add", "remove", "scope"):
+        raise _UsageError()
+    _expect(positional, options, 2, ("--env",))
+    app_path = "/internal/apps/" + urllib.parse.quote(positional[0], safe="")
+    if action == "add":
+        call_platform("POST", app_path + "/viewers", {"username": positional[1]}, query)
+        print("開ける人に足しました", file=out)
+        return 0
+    if action == "remove":
+        call_platform("DELETE", app_path + "/viewers/" + urllib.parse.quote(positional[1], safe=""), query=query)
+        print("開ける人から外しました", file=out)
+        return 0
+    scopes = {"all": "all", "selected": "specified"}
+    if positional[1] not in scopes:
+        raise _UsageError()
+    call_platform("PUT", app_path + "/visibility", {"visibility": scopes[positional[1]]}, query)
+    print("開ける人の範囲を変えました", file=out)
+    return 0
+
+
+def _share(action: str, positional: list[str], options: dict[str, Any], out: TextIO) -> int:
+    query = _env_query(options)
+    if action == "show":
+        _expect(positional, options, 0, ("--env",))
+        share = call_platform("GET", "/internal/share", query=query) or {}
+        print(share.get("path", ""), file=out)
+        for row in share.get("permissions") or []:
+            label = PERMISSION_LABELS.get(row.get("permission"), str(row.get("permission", "")))
+            print(f"{row.get('username', '')}\t{label}", file=out)
+        return 0
+    if action == "set":
+        _expect(positional, options, 2, ("--env",))
+        permissions = {"read": "read", "readwrite": "write"}
+        if positional[1] not in permissions:
+            raise _UsageError()
+        path = "/internal/share/" + urllib.parse.quote(positional[0], safe="")
+        call_platform("PUT", path, {"permission": permissions[positional[1]]}, query)
+        print("共有の権限を変えました", file=out)
+        return 0
+    if action == "remove":
+        _expect(positional, options, 1, ("--env",))
+        call_platform("DELETE", "/internal/share/" + urllib.parse.quote(positional[0], safe=""), query=query)
+        print("共有の権限を外しました", file=out)
+        return 0
+    raise _UsageError()
+
+
+def _env(action: str, positional: list[str], options: dict[str, Any], out: TextIO, err: TextIO) -> int:
+    query = _env_query(options)
+    if action == "list":
+        _expect(positional, options, 0)
+        for environment in call_platform("GET", "/internal/environments") or []:
+            row = [
+                environment.get("name", ""),
+                environment.get("set_name") or "-",
+                STATE_LABELS.get(environment.get("state"), str(environment.get("state", ""))),
+                environment.get("app_count", 0),
+            ]
+            if environment.get("has_set_update"):
+                row.append("セットに新しい版があります")
+            print("\t".join(str(item) for item in row), file=out)
+        return 0
+    if action == "show":
+        _expect(positional, options, 0, ("--env",))
+        detail = call_platform("GET", "/internal/environment", query=query) or {}
+        lines = [
+            ("状態", STATE_LABELS.get(detail.get("state"), str(detail.get("state", "")))),
+            ("セット", detail.get("set_name") or "-"),
+            ("環境の画面", detail.get("screen_url", "")),
+        ]
+        for app in detail.get("apps") or []:
+            lines.append(("公開アプリ", app.get("name", ""), app.get("url", "")))
+        lines.append(("SMB 共有", (detail.get("share") or {}).get("path", "")))
+        for mount in detail.get("nas_mounts") or []:
+            mode = "読み取りだけ" if mount.get("read_only") else "読み書き"
+            lines.append(("NAS のマウント", mount.get("nas_path", ""), mount.get("target_path", ""), mode))
+        for warning in detail.get("warnings") or []:
+            lines.append(("警告", warning))
+        for line in lines:
+            print("\t".join(str(item) for item in line), file=out)
+        return 0
+    if action == "create":
+        _expect(positional, options, 1, ("--set",))
+        call_platform("POST", "/internal/environments", {"name": positional[0], "set_name": options.get("--set")})
+        print(ACCEPTED, file=out)
+        return 0
+    if action == "stop":
+        _expect(positional, options, 0, ("--env",))
+        if _is_caller(options):
+            print(STOP_NOTICE, file=out, flush=True)
+        call_platform("POST", "/internal/environment/stop", query=query)
+        print(ACCEPTED, file=out)
+        return 0
+    if action == "resume":
+        _expect(positional, options, 0, ("--env",))
+        if not options.get("--env"):
+            raise _UsageError()
+        call_platform("POST", "/internal/environment/resume", query=query)
+        print(ACCEPTED, file=out)
+        return 0
+    if action == "delete":
+        _expect(positional, options, 0, ("--env", "--yes"))
+        if not options.get("--yes"):
+            status = (call_platform("GET", "/internal/environment/unsaved-changes", query=query) or {}).get("status")
+            if status in UNSAVED_NOTICES:
+                print(UNSAVED_NOTICES[status], file=err)
+            print(DELETE_CONFIRM, file=err)
+            return 1
+        if _is_caller(options):
+            print(DELETE_NOTICE, file=out, flush=True)
+        call_platform("DELETE", "/internal/environment", query=query)
+        print(ACCEPTED, file=out)
+        return 0
+    raise _UsageError()
+
+
+def _nas(action: str, positional: list[str], options: dict[str, Any], out: TextIO) -> int:
+    query = _env_query(options)
+    if action == "list":
+        _expect(positional, options, 0, ("--env",))
+        mounts = call_platform("GET", "/internal/nas-mounts", query=query) or []
+        if not mounts:
+            print("マウントはありません", file=out)
+        for mount in mounts:
+            mode = "読み取りだけ" if mount.get("read_only") else "読み書き"
+            print("\t".join([str(mount.get("nas_path", "")), str(mount.get("target_path", "")), mode]), file=out)
+        return 0
+    if action == "add":
+        _expect(positional, options, 2, ("--env", "--read-only"))
+        if _is_caller(options):
+            print(RECREATE_NOTICE, file=out, flush=True)
+        payload = {"nas_path": positional[0], "target_path": positional[1], "read_only": bool(options.get("--read-only"))}
+        call_platform("POST", "/internal/nas-mounts", payload, query)
+        print(ACCEPTED, file=out)
+        return 0
+    if action == "remove":
+        _expect(positional, options, 1, ("--env",))
+        if _is_caller(options):
+            print(RECREATE_NOTICE, file=out, flush=True)
+        call_platform("DELETE", "/internal/nas-mounts", query={**(query or {}), "target_path": positional[0]})
+        print(ACCEPTED, file=out)
+        return 0
+    raise _UsageError()
+
+
+def _set(action: str, positional: list[str], options: dict[str, Any], out: TextIO) -> int:
+    if action != "list":
+        raise _UsageError()
+    _expect(positional, options, 0)
+    sets = (call_platform("GET", "/internal/skill-sets") or {}).get("skill_sets") or []
+    if not sets:
+        print("セットはありません", file=out)
+    for entry in sets:
+        print(f"{entry.get('name', '')}\t{entry.get('description', '')}", file=out)
+    return 0
+
+
+def _settings(action: str, positional: list[str], options: dict[str, Any], out: TextIO) -> int:
+    if action == "show":
+        _expect(positional, options, 0)
+        current = call_platform("GET", "/internal/connection-settings") or {}
+        lines = [
+            ("AI の接続方式", AI_MODE_LABELS.get(current.get("ai_mode"), _value(current.get("ai_mode")))),
+            ("AI の接続先の URL", _value(current.get("ai_base_url"))),
+            ("AI のキー", _value(current.get("ai_key_masked"))),
+            ("AI のモデル名", _value(current.get("ai_model"))),
+            ("Git の種類", GIT_KIND_LABELS.get(current.get("git_kind"), _value(current.get("git_kind")))),
+            ("Git のホスト名", _value(current.get("git_host"))),
+            ("Git のアクセストークン", _value(current.get("git_token_masked"))),
+            ("コミットに載せる名前", _value(current.get("git_user_name"))),
+            ("メールアドレス", _value(current.get("git_user_email"))),
+        ]
+        for name, value in lines:
+            print(f"{name}\t{value}", file=out)
+        return 0
+    if action == "ai":
+        _expect(positional, options, 0, ("--mode", "--url", "--model"))
+        mode = options.get("--mode")
+        if mode == "endpoint":
+            if not options.get("--url"):
+                raise _UsageError()
+            key = _secrets([applab_secrets.AI_KEY])[applab_secrets.AI_KEY]
+            payload = {"mode": mode, "url": options["--url"], "model": options.get("--model", ""), "key": key}
+        elif mode == "subscription" and "--url" not in options and "--model" not in options:
+            payload = {"mode": mode}
+        else:
+            raise _UsageError()
+        call_platform("PUT", "/internal/connection-settings/ai", payload)
+        print(SETTINGS_CHANGED, file=out)
+        return 0
+    if action == "git":
+        _expect(positional, options, 0, ("--kind", "--host", "--name", "--email"))
+        kind = options.get("--kind")
+        if kind in ("gitlab", "github"):
+            if not all(options.get(name) for name in ("--host", "--name", "--email")):
+                raise _UsageError()
+            token = _secrets([applab_secrets.GIT_TOKEN])[applab_secrets.GIT_TOKEN]
+            payload = {
+                "kind": kind,
+                "host": options["--host"],
+                "name": options["--name"],
+                "email": options["--email"],
+                "token": token,
+            }
+        elif kind == "none" and len(options) == 1:
+            payload = {"kind": "none"}
+        else:
+            raise _UsageError()
+        call_platform("PUT", "/internal/connection-settings/git", payload)
+        print(SETTINGS_CHANGED, file=out)
+        return 0
+    raise _UsageError()
+
+
+def _password(positional: list[str], options: dict[str, Any], out: TextIO) -> int:
+    _expect(positional, options, 0)
+    secrets = _secrets([applab_secrets.CURRENT_PASSWORD, applab_secrets.NEW_PASSWORD])
+    call_platform(
+        "PUT",
+        "/internal/password",
+        {
+            "current_password": secrets[applab_secrets.CURRENT_PASSWORD],
+            "new_password": secrets[applab_secrets.NEW_PASSWORD],
+        },
+    )
+    print("パスワードを変えました", file=out)
+    return 0
+
+
+def _user(action: str, positional: list[str], options: dict[str, Any], out: TextIO, err: TextIO) -> int:
+    if action == "list":
+        _expect(positional, options, 0)
+        for user in call_platform("GET", "/internal/users") or []:
+            row = [
+                user.get("username", ""),
+                user.get("display_name", ""),
+                ROLE_LABELS.get(user.get("role"), str(user.get("role", ""))),
+                "有効" if user.get("is_active") else "無効",
+            ]
+            print("\t".join(str(item) for item in row), file=out)
+        return 0
+    if action == "add":
+        _expect(positional, options, 2, ("--admin",))
+        password = _secrets([applab_secrets.TEMP_PASSWORD])[applab_secrets.TEMP_PASSWORD]
+        payload = {
+            "username": positional[0],
+            "display_name": positional[1],
+            "password": password,
+            "is_admin": bool(options.get("--admin")),
+        }
+        call_platform("POST", "/internal/users", payload)
+        print("利用者を登録しました", file=out)
+        return 0
+    if action == "disable":
+        _expect(positional, options, 1, ("--yes",))
+        if not options.get("--yes"):
+            print(DISABLE_CONFIRM, file=err)
+            return 1
+        call_platform("POST", f"/internal/users/{urllib.parse.quote(positional[0], safe='')}/disable")
+        print("利用者を無効化しました", file=out)
+        return 0
+    if action == "enable":
+        _expect(positional, options, 1)
+        call_platform("POST", f"/internal/users/{urllib.parse.quote(positional[0], safe='')}/enable")
+        print("利用者を有効化しました", file=out)
+        return 0
+    if action == "reset-password":
+        _expect(positional, options, 1)
+        password = _secrets([applab_secrets.TEMP_PASSWORD])[applab_secrets.TEMP_PASSWORD]
+        path = f"/internal/users/{urllib.parse.quote(positional[0], safe='')}/reset-password"
+        call_platform("POST", path, {"password": password})
+        print("パスワードを再設定しました", file=out)
+        return 0
+    raise _UsageError()
+
+
+def main(argv: Optional[Sequence[str]] = None, out: TextIO = sys.stdout, err: TextIO = sys.stderr) -> int:
+    """コマンドの入口。
+
+    Args:
+        argv: コマンド名を除いた引数。
+        out: 標準出力。
+        err: 標準エラー出力。
+
+    Returns:
+        終了コード（成功 0、失敗 1）。
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    try:
+        positional, options = _parse(args)
+        if not positional:
+            raise _UsageError()
+        group, rest = positional[0], positional[1:]
+        if group == "password":
+            return _password(rest, options, out)
+        if not rest:
+            raise _UsageError()
+        action, rest = rest[0], rest[1:]
+        handlers: dict[str, Callable[[], int]] = {
+            "app": lambda: _app(action, rest, options, out),
+            "viewer": lambda: _viewer(action, rest, options, out),
+            "share": lambda: _share(action, rest, options, out),
+            "env": lambda: _env(action, rest, options, out, err),
+            "nas": lambda: _nas(action, rest, options, out),
+            "set": lambda: _set(action, rest, options, out),
+            "settings": lambda: _settings(action, rest, options, out),
+            "user": lambda: _user(action, rest, options, out, err),
+        }
+        handler = handlers.get(group)
+        if handler is None:
+            raise _UsageError()
+        return handler()
+    except _UsageError:
+        print(USAGE, file=err)
+        return 1
+    except RuntimeError as error:
+        print(str(error), file=err)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

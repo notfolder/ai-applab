@@ -1,4 +1,4 @@
-# 環境のイメージ: claudecodeui（公開されている配布物をそのまま）、Claude Code、Git の道具、入れ子の Docker
+# 環境のイメージ: claudecodeui（公開されている配布物をそのまま）、Claude Code、Git の道具、入れ子の Docker、applab コマンド
 FROM node:22-bookworm
 
 ARG GLAB_VERSION=1.133.0
@@ -32,11 +32,11 @@ RUN usermod -aG docker node \
     && mkdir -p /home/node /workspace /mnt/nas /usr/local/lib/applab \
     && chown node:node /home/node /workspace
 
-COPY tools/nas_mount.py /usr/local/lib/applab/nas_mount.py
-COPY scripts/nas-mount /usr/local/bin/nas-mount
+COPY tools/applab.py tools/applab_secrets.py /usr/local/lib/applab/
+COPY scripts/applab /usr/local/bin/applab
 COPY scripts/entrypoint.sh /usr/local/bin/applab-entrypoint
 COPY scripts/check-unsaved.sh /usr/local/bin/applab-check-unsaved
-RUN chmod 0755 /usr/local/bin/nas-mount /usr/local/bin/applab-entrypoint /usr/local/bin/applab-check-unsaved
+RUN chmod 0755 /usr/local/bin/applab /usr/local/bin/applab-entrypoint /usr/local/bin/applab-check-unsaved
 
 ENV HOST=0.0.0.0 \
     SERVER_PORT=3001 \

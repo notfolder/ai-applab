@@ -15,6 +15,8 @@
 | `DS-MD-ENVIRONMENT-SERVICE` | `src/applab/services/environments.py` | 環境の状態と操作 |
 | `DS-MD-ENVIRONMENT-PROVISIONER` | `src/applab/services/provisioner.py` | 環境の資源の用意と片付け |
 | `DS-MD-SKILL-SET-SERVICE` | `src/applab/services/skill_sets.py` | セットの処理 |
+| `DS-MD-SETTINGS-COMMAND-SERVICE` | `src/applab/services/settings_command.py` | 環境の中のコマンドからの依頼の処理 |
+| `DS-MD-UI-LANGUAGE` | `src/applab/services/ui_language.py` | 環境の画面の言語の決め方 |
 | `DS-MD-PUBLISHED-APP-SERVICE` | `src/applab/services/published_apps.py` | 公開アプリの処理 |
 | `DS-MD-SHARE-SERVICE` | `src/applab/services/shares.py` | SMB サーバーの操作 |
 | `DS-MD-NAS-MOUNT-SERVICE` | `src/applab/services/nas_mounts.py` | NAS のマウントの処理 |
@@ -28,9 +30,10 @@
 | `DS-MD-SHARE-PERMISSION-API` | `src/applab/api/share_permissions.py` | 共有の権限 API |
 | `DS-MD-SIGNING-KEY-API` | `src/applab/api/signing_keys.py` | 署名を確かめる公開鍵の配布 API |
 | `DS-MD-GATE-API` | `src/applab/api/gate.py` | 関門の判定 API |
-| `DS-MD-INTERNAL-API` | `src/applab/api/internal.py` | NAS のマウントの依頼 API |
+| `DS-MD-COMMAND-INTERNAL-API` | `src/applab/api/internal.py` | 環境の中のコマンド専用の API |
 | `DS-MD-ADMIN-CLI` | `src/applab/cli.py` | 管理用のコマンド |
-| `DS-MD-NAS-MOUNT-TOOL` | `environment/tools/nas_mount.py` | 環境の中の `nas-mount` コマンド。標準ライブラリだけで書く |
+| `DS-MD-APPLAB-TOOL` | `environment/tools/applab.py` | 環境の中の `applab` コマンドの入口。標準ライブラリだけで書く |
+| `DS-MD-APPLAB-SECRETS-TOOL` | `environment/tools/applab_secrets.py` | `applab` の秘密の読み取り（Git リポジトリの最上位の `.env`）。標準ライブラリだけで書く |
 | `DS-MD-DOCKER-CLIENT` | `external/docker/src/docker_client.py` | Docker の連携ライブラリ |
 | `DS-MD-CLAUDECODEUI-CLIENT` | `external/claudecodeui/src/claudecodeui_client.py` | claudecodeui の連携ライブラリ |
 | `DS-MD-GIT-REPOSITORY-CLIENT` | `external/skill-set-repository/src/git_repository_client.py` | セットのリポジトリの連携ライブラリ |
@@ -60,6 +63,7 @@
 | `DS-CL-PUBLISHED-APP-SERVICE` | `src/applab/services/published_apps.py::PublishedAppService` | クラス |
 | `DS-CL-SHARE-SERVICE` | `src/applab/services/shares.py::ShareService` | クラス |
 | `DS-CL-NAS-MOUNT-SERVICE` | `src/applab/services/nas_mounts.py::NasMountService` | クラス |
+| `DS-CL-SETTINGS-COMMAND-SERVICE` | `src/applab/services/settings_command.py::SettingsCommandService` | クラス |
 | `DS-CL-GATE-SERVICE` | `src/applab/services/gate.py::GateService` | クラス |
 | `DS-CL-DOCKER-CLIENT` | `external/docker/src/docker_client.py::DockerClient` | クラス |
 | `DS-CL-CLAUDECODEUI-CLIENT` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient` | クラス |
@@ -79,20 +83,30 @@
 | `DS-SC-APP-VIEWERS-TABLE` | `src/applab/models.py::AppViewer` | データクラス |
 | `DS-SC-SHARE-PERMISSIONS-TABLE` | `src/applab/models.py::SharePermission` | データクラス |
 | `DS-SC-NAS-MOUNTS-TABLE` | `src/applab/models.py::NasMount` | データクラス |
-| `DS-FN-CREATE-ENVIRONMENT` | `src/applab/services/environments.py::EnvironmentService.create_environment` | 関数 |
-| `DS-FN-STOP-ENVIRONMENT` | `src/applab/services/environments.py::EnvironmentService.stop_environment` | 関数 |
+| `DS-FN-CREATE-ENVIRONMENT-WITH-UI-LANGUAGE` | `src/applab/services/environments.py::EnvironmentService.create_environment` | 関数 |
+| `DS-FN-STOP-ENVIRONMENT-WITH-REPLY-WAIT` | `src/applab/services/environments.py::EnvironmentService.stop_environment` | 関数 |
 | `DS-FN-RESUME-ENVIRONMENT` | `src/applab/services/environments.py::EnvironmentService.resume_environment` | 関数 |
 | `DS-FN-RECREATE-ENVIRONMENT` | `src/applab/services/environments.py::EnvironmentService.recreate_environment` | 関数 |
-| `DS-FN-DELETE-ENVIRONMENT` | `src/applab/services/environments.py::EnvironmentService.delete_environment` | 関数 |
+| `DS-FN-DELETE-ENVIRONMENT-WITH-REPLY-WAIT` | `src/applab/services/environments.py::EnvironmentService.delete_environment` | 関数 |
 | `DS-FN-BEGIN-OPERATION` | `src/applab/services/environments.py::EnvironmentService.begin_operation` | 関数 |
 | `DS-FN-LOAD-OWNED-ENVIRONMENT` | `src/applab/services/environments.py::EnvironmentService.load_owned_environment` | 関数 |
 | `DS-FN-RECONCILE-ON-STARTUP` | `src/applab/services/environments.py::EnvironmentService.reconcile_on_startup` | 関数 |
 | `DS-FN-STOP-ENVIRONMENTS-OF-USER` | `src/applab/services/environments.py::EnvironmentService.stop_environments_of_user` | 関数 |
-| `DS-FN-RUN-PROVISIONING` | `src/applab/services/provisioner.py::EnvironmentProvisioner.run_provisioning` | 関数 |
+| `DS-FN-RUN-PROVISIONING-WITH-UI-LANGUAGE` | `src/applab/services/provisioner.py::EnvironmentProvisioner.run_provisioning` | 関数 |
+| `DS-FN-WRITE-UI-LANGUAGE` | `src/applab/services/provisioner.py::EnvironmentProvisioner.write_ui_language` | 関数 |
+| `DS-FN-READ-UI-LANGUAGE` | `src/applab/services/provisioner.py::EnvironmentProvisioner.read_ui_language` | 関数 |
 | `DS-FN-BUILD-CONTAINER-SPEC` | `src/applab/services/provisioner.py::EnvironmentProvisioner.build_container_spec` | 関数 |
 | `DS-FN-START-FIRST-CONVERSATION` | `src/applab/services/provisioner.py::EnvironmentProvisioner.start_first_conversation` | 関数 |
 | `DS-FN-CHECK-UNSAVED-CHANGES` | `src/applab/services/provisioner.py::EnvironmentProvisioner.check_unsaved_changes` | 関数 |
-| `DS-FN-APPLY-SKILL-SET` | `src/applab/services/skill_sets.py::SkillSetService.apply_skill_set` | 関数 |
+| `DS-FN-APPLY-SKILL-SET-TO-HOME` | `src/applab/services/skill_sets.py::SkillSetService.apply_skill_set` | 関数 |
+| `DS-SC-SKILL-SET-REPOSITORY-HOME-LAYOUT` | `src/applab/services/skill_sets.py::SkillSetService.apply_skill_set` | セットのリポジトリの中のファイルの置き方（`claude/` と `first-prompt.md` だけを読む） |
+| `DS-FN-CHOOSE-UI-LANGUAGE` | `src/applab/services/ui_language.py::choose_ui_language` | 関数 |
+| `DS-FN-RESOLVE-COMMAND-CALLER` | `src/applab/services/settings_command.py::SettingsCommandService.resolve_command_caller` | 関数 |
+| `DS-FN-RESOLVE-TARGET-ENVIRONMENT` | `src/applab/services/settings_command.py::SettingsCommandService.resolve_target_environment` | 関数 |
+| `DS-FN-REQUIRE-ADMIN-OWNER` | `src/applab/services/settings_command.py::SettingsCommandService.require_admin_owner` | 関数 |
+| `DS-FN-MERGE-CONNECTION-SETTINGS` | `src/applab/services/settings_command.py::SettingsCommandService.merge_connection_settings` | 関数 |
+| `DS-FN-READ-DOTENV-SECRETS` | `environment/tools/applab_secrets.py::read_dotenv_secrets` | 関数 |
+| `DS-SC-DOTENV-SECRETS` | `environment/tools/applab_secrets.py::parse_dotenv` | 秘密を書く `.env` の形式と変数の名前 |
 | `DS-FN-CHECK-SET-UPDATE` | `src/applab/services/skill_sets.py::SkillSetService.check_set_update` | 関数 |
 | `DS-FN-ALLOCATE-PUBLIC-PORT` | `src/applab/services/published_apps.py::PublishedAppService.allocate_public_port` | 関数 |
 | `DS-FN-VALIDATE-NAS-MOUNT` | `src/applab/services/nas_mounts.py::NasMountService.validate_nas_mount` | 関数 |
@@ -119,6 +133,8 @@
 | `DS-IF-CCUI-CREATE-API-KEY` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.create_api_key` | 連携ライブラリの操作 |
 | `DS-IF-CCUI-COMPLETE-ONBOARDING` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.complete_onboarding` | 連携ライブラリの操作 |
 | `DS-IF-CCUI-START-CONVERSATION` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.start_conversation` | 連携ライブラリの操作 |
+| `DS-IF-CCUI-GET-USER-PREFERENCES` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.get_user_preferences` | 連携ライブラリの操作 |
+| `DS-IF-CCUI-UPDATE-USER-PREFERENCES` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.update_user_preferences` | 連携ライブラリの操作 |
 | `DS-IF-GIT-CLONE-SHALLOW` | `external/skill-set-repository/src/git_repository_client.py::GitRepositoryClient.clone_shallow` | 連携ライブラリの操作 |
 | `DS-IF-GIT-LS-REMOTE` | `external/skill-set-repository/src/git_repository_client.py::GitRepositoryClient.ls_remote` | 連携ライブラリの操作 |
 | `DS-IF-NAS-CREATE-VOLUME` | `external/nas/src/nas_volume_client.py::NasVolumeClient.create_volume` | 連携ライブラリの操作 |
@@ -135,15 +151,15 @@
 | `DS-IF-USER-API` | `src/applab/api/users.py::reset_password` | API の入口 |
 | `DS-IF-CONNECTION-SETTINGS-API` | `src/applab/api/connection_settings.py::get_connection_settings` | API の入口 |
 | `DS-IF-CONNECTION-SETTINGS-API` | `src/applab/api/connection_settings.py::save_connection_settings` | API の入口 |
-| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::list_announcements` | API の入口 |
-| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::list_skill_sets` | API の入口 |
-| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::list_environments` | API の入口 |
-| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::create_environment` | API の入口 |
-| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::get_environment` | API の入口 |
-| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::stop_environment` | API の入口 |
-| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::resume_environment` | API の入口 |
-| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::get_unsaved_changes` | API の入口 |
-| `DS-IF-ENVIRONMENT-API` | `src/applab/api/environments.py::delete_environment` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-BROWSER-LANGUAGE` | `src/applab/api/environments.py::list_announcements` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-BROWSER-LANGUAGE` | `src/applab/api/environments.py::list_skill_sets` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-BROWSER-LANGUAGE` | `src/applab/api/environments.py::list_environments` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-BROWSER-LANGUAGE` | `src/applab/api/environments.py::create_environment` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-BROWSER-LANGUAGE` | `src/applab/api/environments.py::get_environment` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-BROWSER-LANGUAGE` | `src/applab/api/environments.py::stop_environment` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-BROWSER-LANGUAGE` | `src/applab/api/environments.py::resume_environment` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-BROWSER-LANGUAGE` | `src/applab/api/environments.py::get_unsaved_changes` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-BROWSER-LANGUAGE` | `src/applab/api/environments.py::delete_environment` | API の入口 |
 | `DS-IF-PUBLISHED-APP-API` | `src/applab/api/published_apps.py::register_app` | API の入口 |
 | `DS-IF-PUBLISHED-APP-API` | `src/applab/api/published_apps.py::unpublish_app` | API の入口 |
 | `DS-IF-PUBLISHED-APP-API` | `src/applab/api/published_apps.py::set_visibility` | API の入口 |
@@ -155,11 +171,40 @@
 | `DS-IF-GATE-API` | `src/applab/api/gate.py::gate_app` | API の入口 |
 | `DS-IF-GATE-API` | `src/applab/api/gate.py::gate_environment` | API の入口 |
 | `DS-IF-GATE-API` | `src/applab/api/gate.py::gate_environment_enter` | API の入口 |
-| `DS-IF-NAS-MOUNT-INTERNAL-API` | `src/applab/api/internal.py::list_nas_mounts` | API の入口 |
-| `DS-IF-NAS-MOUNT-INTERNAL-API` | `src/applab/api/internal.py::add_nas_mount` | API の入口 |
-| `DS-IF-NAS-MOUNT-INTERNAL-API` | `src/applab/api/internal.py::remove_nas_mount` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::command_caller` | API の共通の部品（合言葉の確認） |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::get_self` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::list_skill_sets` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::list_environments` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::create_environment` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::get_environment` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::stop_environment` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::resume_environment` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::get_unsaved_changes` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::delete_environment` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::list_apps` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::register_app` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::unpublish_app` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::set_visibility` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::add_viewer` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::remove_viewer` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::get_share` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::set_share_permission` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::remove_share_permission` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::list_nas_mounts` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::add_nas_mount` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::remove_nas_mount` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::get_connection_settings` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::change_ai_settings` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::change_git_settings` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::change_password` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::list_users` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::register_user` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::disable_user` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::enable_user` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API` | `src/applab/api/internal.py::reset_password` | API の入口 |
 | `DS-IF-ADMIN-CLI` | `src/applab/cli.py::run` | 管理用のコマンド |
-| `DS-IF-NAS-MOUNT-COMMAND` | `environment/tools/nas_mount.py::main` | 環境の中のコマンド |
+| `DS-IF-SETTINGS-COMMAND` | `environment/tools/applab.py::main` | 環境の中のコマンド |
+| `DS-IF-SETTINGS-COMMAND` | `environment/tools/applab.py::call_platform` | 環境の中のコマンド専用の API の呼び出し |
 | `DS-IF-LOGIN-SCREEN` | `frontend/src/views/LoginView.vue::LoginView` | 画面 |
 | `DS-IF-ENVIRONMENT-LIST-SCREEN` | `frontend/src/views/EnvironmentListView.vue::EnvironmentListView` | 画面 |
 | `DS-IF-ENVIRONMENT-CREATE-SCREEN` | `frontend/src/views/EnvironmentCreateView.vue::EnvironmentCreateView` | 画面 |
@@ -169,7 +214,7 @@
 | `DS-TS-USER-ADMINISTRATION-E2E` | `e2e/test_users_and_settings.py::test_user_administration` | E2E テスト |
 | `DS-TS-CONNECTION-SETTINGS-E2E` | `e2e/test_users_and_settings.py::test_connection_settings` | E2E テスト |
 | `DS-TS-ADMIN-CLEANUP-CLI-E2E` | `e2e/test_users_and_settings.py::test_admin_cleanup_cli` | E2E テスト |
-| `DS-TS-ENVIRONMENT-CREATION-WITH-SET-E2E` | `e2e/test_environments.py::test_environment_creation_with_set` | E2E テスト |
+| `DS-TS-ENVIRONMENT-CREATION-WITH-SET-HOME-ONLY-E2E` | `e2e/test_environments.py::test_environment_creation_with_set` | E2E テスト |
 | `DS-TS-ANNOUNCEMENTS-AND-SET-UPDATE-E2E` | `e2e/test_environments.py::test_announcements_and_set_update` | E2E テスト |
 | `DS-TS-ENVIRONMENT-CREATION-ERRORS-E2E` | `e2e/test_environments.py::test_environment_creation_errors` | E2E テスト |
 | `DS-TS-ENVIRONMENT-OPERATIONS-E2E` | `e2e/test_environments.py::test_environment_operations` | E2E テスト |
@@ -177,7 +222,14 @@
 | `DS-TS-APP-PUBLISHING-AND-GATE-E2E` | `e2e/test_apps_and_storage.py::test_app_publishing_and_gate` | E2E テスト |
 | `DS-TS-APP-PUBLISHING-LIMITS-E2E` | `e2e/test_apps_and_storage.py::test_app_publishing_limits` | E2E テスト |
 | `DS-TS-WORKSPACE-SMB-SHARE-E2E` | `e2e/test_apps_and_storage.py::test_workspace_smb_share` | E2E テスト |
-| `DS-TS-NAS-MOUNT-BY-COMMAND-E2E` | `e2e/test_apps_and_storage.py::test_nas_mount_by_command` | E2E テスト |
+| `DS-TS-NAS-MOUNT-BY-SETTINGS-COMMAND-E2E` | `e2e/test_apps_and_storage.py::test_nas_mount_by_command` | E2E テスト |
+| `DS-TS-APP-PUBLISHING-BY-COMMAND-E2E` | `e2e/test_settings_command.py::test_app_publishing_by_command` | E2E テスト |
+| `DS-TS-ENVIRONMENT-OPERATIONS-BY-COMMAND-E2E` | `e2e/test_settings_command.py::test_environment_operations_by_command` | E2E テスト |
+| `DS-TS-SECRETS-FROM-DOTENV-E2E` | `e2e/test_settings_command.py::test_secrets_from_dotenv` | E2E テスト |
+| `DS-TS-MISSING-DOTENV-VARIABLE-E2E` | `e2e/test_settings_command.py::test_missing_dotenv_variable` | E2E テスト |
+| `DS-TS-USER-ADMINISTRATION-BY-COMMAND-E2E` | `e2e/test_settings_command.py::test_user_administration_by_command` | E2E テスト |
+| `DS-TS-COMMON-SKILLS-GUIDE-SETTINGS-E2E` | `e2e/test_settings_command.py::test_common_skills_guide_settings` | E2E テスト |
+| `DS-TS-UI-LANGUAGE-FROM-BROWSER-E2E` | `e2e/test_settings_command.py::test_ui_language_from_browser` | E2E テスト |
 | `DS-TS-NESTED-DOCKER-COMPOSE-APP-E2E` | `e2e/test_apps_and_storage.py::test_nested_docker_compose_app` | E2E テスト |
 | `DS-TS-NESTED-DOCKER-AFTER-RECREATION-E2E` | `e2e/test_apps_and_storage.py::test_nested_docker_after_recreation` | E2E テスト |
 | `DS-TS-MOCK-AI-SERVER` | `e2e/test_environments.py::test_environment_creation_with_set` | 模擬の AI サーバーに会話の要求が届くことを確かめるテスト |

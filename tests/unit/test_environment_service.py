@@ -348,13 +348,47 @@ def test_持ち主だけが環境を読める(platform, owner, running):
         assert (caught.value.status, caught.value.message) == (403, NOT_OWNER)
 
 
-def test_合言葉から環境を探す(platform, running):
+def test_作成で受け取った画面の言語を環境の用意の実行に渡す(platform, owner, monkeypatch):
+    received = []
+    original = platform.services.provisioner.run_provisioning
+
+    def record(environment_id, first, obsolete_volumes=(), ui_language="en"):
+        received.append((first, ui_language))
+        original(environment_id, first, obsolete_volumes, ui_language=ui_language)
+
+    monkeypatch.setattr(platform.services.provisioner, "run_provisioning", record)
     environments = platform.services.environments
-    token = platform.row(running)["internal_token"]
-    assert environments.find_by_token(token)["id"] == running
-    assert environments.find_by_token("wrong-token") is None
-    assert environments.find_by_token("") is None
-    assert environments.find_by_token(None) is None
+    environments.create_environment(owner, "lang-ja", ui_language="ja")
+    environments.create_environment(owner, "lang-none")
+    assert received == [(True, "ja"), (True, "en")]
+
+
+def test_応答を待つ指定の停止は2秒待ってからコンテナを止める(platform, owner, running):
+    seen = {}
+    platform.clock.on_sleep = lambda: seen.setdefault("state", platform.docker.containers[platform.container(running)])
+    platform.services.environments.stop_environment(owner, running, reply_wait=True)
+    assert platform.clock.sleeps == [2]
+    assert seen["state"] == "running"
+    assert state_of(platform, running) == ("stopped", None)
+
+
+def test_応答を待つ指定の削除は2秒待ってからコンテナを消す(platform, owner, running):
+    seen = {}
+    platform.clock.on_sleep = lambda: seen.setdefault("exists", platform.container(running) in platform.docker.containers)
+    platform.services.environments.delete_environment(owner, running, "dev-env", reply_wait=True)
+    assert platform.clock.sleeps == [2]
+    assert seen["exists"] is True
+    assert platform.row(running) is None
+
+
+def test_応答を待つ指定が無い停止と削除は待たない(platform, owner, running):
+    environments = platform.services.environments
+    other = platform.create_environment(owner, "other-env")
+    environments.stop_environment(owner, running)
+    environments.delete_environment(owner, other, "other-env")
+    assert platform.clock.sleeps == []
+    assert state_of(platform, running) == ("stopped", None)
+    assert platform.row(other) is None
 
 
 # ---- 削除の完了と失敗 ----

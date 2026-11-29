@@ -10,17 +10,19 @@ description: 基盤の環境の作成画面で選べる「セット」（環境�
 
 ## 1. セットのリポジトリの中身
 
-基盤が読むのは次の 3 つだけ。どれも無くてよい。ほかのファイル（README.md など）は環境に配置されない。
+基盤が読むのは次の 2 つだけ。どちらも無くてよい。ほかのファイルとフォルダ（README.md など）は環境に配置されない。
 
 | リポジトリの中の場所 | 環境での置き場所 | 中に置くもの |
 |---|---|---|
 | `claude/` | 環境の利用者の設定フォルダ `/home/node/.claude/` | `skills/<スキル名>/SKILL.md`、`agents/<名前>.md`、`CLAUDE.md`、`settings.json`（フックの設定） |
-| `workspace/` | 作業フォルダ `/workspace` の直下 | 作業フォルダに最初から置いておきたいファイル（`CLAUDE.md`、`AGENTS.md` など） |
 | `first-prompt.md` | 配置しない | 最初の指示文。環境を作ったときに、基盤がこの文章で最初の会話を始める。無ければ会話を始めない |
+
+作業フォルダ（`/workspace`）には何も置かれず、環境を作った直後の作業フォルダは空で始まる。リポジトリに作業フォルダ用のフォルダを作っても基盤は読まない。作業フォルダそのものが 1 つのアプリの Git リポジトリになり、既存のリポジトリを作業フォルダに clone できるようにするため。作業フォルダに置きたい指示（`CLAUDE.md`、`AGENTS.md` など）は、`claude/CLAUDE.md` に書くか、最初の指示文で AI に作らせる。
 
 ## 2. 中身を書くときに守ること
 
-- **共通のスキルと同じ名前を使わない。** 基盤は、セットを配置したあとに共通のスキル（`app-publishing`、`docker-compose-app`、`git-merge-request`、`nas-mount`）を `~/.claude/skills/` に複製するので、同じ名前のスキルは上書きされる。今の一覧は `environment/common-skills/` にある。
+- **共通のスキルと同じ名前を使わない。** 基盤は、セットを配置したあとに共通のスキル（`app-publishing`、`docker-compose-app`、`git-merge-request`、`nas-mount`、`platform-settings`）を `~/.claude/skills/` に複製するので、同じ名前のスキルは上書きされる。今の一覧は `environment/common-skills/` にある。
+- **作業フォルダそのものをアプリの Git リポジトリにするよう指示する。** 最初の指示文と `claude/CLAUDE.md` で、作業フォルダ（`/workspace`）そのものを 1 つのアプリの Git リポジトリにすること、作業フォルダの下にアプリごとのフォルダを作らないこと、既存のリポジトリは作業フォルダに clone すること（`git clone <URL> .`）、2 つ目のアプリは別の環境で作ることを指示する（共通のスキル `platform-settings` の「1 つの環境では 1 つのアプリだけを作る」と同じ決まり）。
 - **`claude/settings.json` の `permissions.defaultMode` は基盤が書き換える。** 基盤は設定ファイルの `default_permission_mode`（既定は自動モード）を書き込み、フックなどほかの設定は残す。権限の扱いはセットで決めない。
 - **最初の会話は「計画だけ」の権限で始まる。** 最初の指示文でファイルを作らせたり、コマンドを実行させたりしても、AI は実行できない。利用者への質問や案内にする。
 - **最初の指示文で要件定義などの作業を自動で始めない。** 利用者は、会話ごとに別の作業を進めるので、最初の会話では何から始めるかを聞くのにとどめる（`RQ-FT-START-FIRST-CONVERSATION` を決めたときの依頼者の判断）。
@@ -63,15 +65,15 @@ description: 基盤の環境の作成画面で選べる「セット」（環境�
    svc = SkillSetService(s, GitRepositoryClient())
    print(svc.list_sets())
    with tempfile.TemporaryDirectory() as d:
-       home, ws = os.path.join(d, "home"), os.path.join(d, "ws"); os.makedirs(home); os.makedirs(ws)
-       version, prompt = svc.apply_skill_set(s.find_skill_set("<セットの名前>"), home, ws)
+       home = os.path.join(d, "home"); os.makedirs(home)
+       version, prompt = svc.apply_skill_set(s.find_skill_set("<セットの名前>"), home)
        print(version)
        for root, _, files in os.walk(d):
            for f in files: print(os.path.relpath(os.path.join(root, f), d))
        print(prompt)
    '
    ```
-   一覧にセットがあること、置きたいファイルが `home/.claude/` と `ws/` にあること、最初の指示文が読めていることを見る。
+   一覧にセットがあること、置きたいファイルが `home/.claude/` にあること、最初の指示文が読めていることを見る。
 6. **画面で確かめるのはユーザーに頼む。** 作成画面でセットを選んで環境を作り、最初の会話と配置されたファイルを見てもらう。最初の会話には、環境を作った利用者の AI の接続設定が使われるため。
 7. **記録する。** `sets/<セットの名前>/README.md` に作り方と更新のしかたを書き、`.history/BACKLOG.md` に画面での確認を残作業として足す。
 

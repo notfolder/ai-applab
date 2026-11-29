@@ -19,6 +19,7 @@ from applab.services.provisioner import EnvironmentProvisioner
 from applab.services.published_apps import app_view
 from applab.services.shares import ShareService
 from applab.services.skill_sets import SkillSetService
+from applab.services.ui_language import DEFAULT_UI_LANGUAGE
 
 logger = logging.getLogger("applab.environments")
 
@@ -26,6 +27,7 @@ NAME_PATTERN = re.compile(r"^[a-z0-9-]{3,30}$")
 ALLOCATION_RETRIES = 3
 DISABLE_WAIT_SECONDS = 5 * 60
 RECREATE_DELAY_SECONDS = 2
+REPLY_WAIT_SECONDS = 2
 DELETE_FAILED = "環境を削除できませんでした"
 START_FAILED = "環境を起動できませんでした"
 WARNING_FIRST_CONVERSATION = "最初の会話を開始できませんでした"
@@ -152,14 +154,6 @@ class EnvironmentService:
                 raise not_environment_owner()
             return self._view(environment)
 
-    def find_by_token(self, token: Optional[str]) -> Optional[dict[str, Any]]:
-        """環境の合言葉から環境を探す。無ければ None。"""
-        if not token:
-            return None
-        with session_scope(self._sessions) as db:
-            environment = db.scalar(select(Environment).where(Environment.internal_token == token))
-            return self._view(environment) if environment is not None else None
-
     # ---- 作成 ----
 
     def remaining_count(self, user_id: int) -> int:
@@ -168,16 +162,20 @@ class EnvironmentService:
             count = db.scalar(select(func.count()).select_from(Environment).where(Environment.owner_id == user_id))
         return max(0, self._settings.max_environments_per_user - int(count or 0))
 
-    def create_environment(self, user_id: int, name: Any, set_name: Any = None) -> dict[str, Any]:
+    def create_environment(
+        self, user_id: int, name: Any, set_name: Any = None, ui_language: str = DEFAULT_UI_LANGUAGE
+    ) -> dict[str, Any]:
         """環境の作成を受け付ける。用意の処理は裏で進む。
 
         数の上限、名前の重複、画面用のポートとアドレスの区画の割り当て、環境と持ち主の共有の権限の行の
         追加を 1 つのトランザクションで行う。ポートか区画が同時の作成と重なったら、割り当てからやり直す。
+        環境の画面の言語は、環境の用意の実行に渡す（DB には持たない）。
 
         Args:
             user_id: 作る利用者の番号。
             name: 環境の名前。
             set_name: セットの名前。選ばなければ空。
+            ui_language: 環境の画面（claudecodeui）の言語。省けば ``en``。
 
         Returns:
             作成中の環境。
@@ -232,12 +230,18 @@ class EnvironmentService:
             raise busy()
         environment_id = int(view["id"])
         logger.info("環境 %d の作成を受け付けました", environment_id)
-        self.spawn(lambda: self._provision(environment_id, first=True))
+        self.spawn(lambda: self._provision(environment_id, first=True, ui_language=ui_language))
         return view
 
-    def _provision(self, environment_id: int, first: bool, obsolete_volumes: Sequence[str] = ()) -> None:
+    def _provision(
+        self,
+        environment_id: int,
+        first: bool,
+        obsolete_volumes: Sequence[str] = (),
+        ui_language: str = DEFAULT_UI_LANGUAGE,
+    ) -> None:
         try:
-            self._provisioner.run_provisioning(environment_id, first, obsolete_volumes)
+            self._provisioner.run_provisioning(environment_id, first, obsolete_volumes, ui_language=ui_language)
         finally:
             self.end_operation(environment_id)
 
@@ -311,21 +315,33 @@ class EnvironmentService:
 
     # ---- 停止、再開、作り直し、削除 ----
 
-    def stop_environment(self, user_id: int, environment_id: int) -> dict[str, Any]:
-        """持ち主が環境を停止する（稼働中から停止中）。"""
+    def stop_environment(self, user_id: int, environment_id: int, reply_wait: bool = False) -> dict[str, Any]:
+        """持ち主が環境を停止する（稼働中から停止中）。
+
+        Args:
+            user_id: 呼び出した利用者の番号。
+            environment_id: 環境の番号。
+            reply_wait: 応答を待つ指定。True なら、受け付けたあと 2 秒待ってからコンテナを止める
+                （依頼したコマンドが対象の環境の中で動いているとき、応答が届く前に止めないため）。
+
+        Returns:
+            受け付けた環境。
+        """
         self.load_owned_environment(user_id, environment_id)
-        self._stop(environment_id, wait=False)
+        self._stop(environment_id, wait=False, reply_wait=reply_wait)
         return self.load_owned_environment(user_id, environment_id)
 
-    def _stop(self, environment_id: int, wait: bool) -> None:
+    def _stop(self, environment_id: int, wait: bool, reply_wait: bool = False) -> None:
         self.begin_operation(environment_id, "stop", ("running",))
         if wait:
             self._run_stop(environment_id)
         else:
-            self.spawn(lambda: self._run_stop(environment_id))
+            self.spawn(lambda: self._run_stop(environment_id, reply_wait))
 
-    def _run_stop(self, environment_id: int) -> None:
+    def _run_stop(self, environment_id: int, reply_wait: bool = False) -> None:
         try:
+            if reply_wait:
+                self._sleep(REPLY_WAIT_SECONDS)
             self._provisioner.stop_container(environment_id)
             with session_scope(self._sessions) as db:
                 db.execute(update(Environment).where(Environment.id == environment_id).values(state="stopped"))
@@ -376,28 +392,34 @@ class EnvironmentService:
 
         self.spawn(job)
 
-    def delete_environment(self, user_id: int, environment_id: int, confirm_name: Any) -> None:
+    def delete_environment(
+        self, user_id: int, environment_id: int, confirm_name: Any, reply_wait: bool = False
+    ) -> None:
         """持ち主が、名前を入力して環境を削除する。
 
         Args:
             user_id: 呼び出した利用者の番号。
             environment_id: 環境の番号。
             confirm_name: 確認のために入力された環境の名前。
+            reply_wait: 応答を待つ指定。True なら、受け付けたあと 2 秒待ってからコンテナを消す
+                （依頼したコマンドが対象の環境の中で動いているとき、応答が届く前に消さないため）。
         """
         environment = self.load_owned_environment(user_id, environment_id)
         if confirm_name != environment["name"]:
             raise invalid("環境の名前が違います", "name")
-        self._delete(environment_id, wait=False)
+        self._delete(environment_id, wait=False, reply_wait=reply_wait)
 
-    def _delete(self, environment_id: int, wait: bool) -> None:
+    def _delete(self, environment_id: int, wait: bool, reply_wait: bool = False) -> None:
         self.begin_operation(environment_id, "delete", ("running", "stopped", "error"))
         if wait:
             self._run_delete(environment_id)
         else:
-            self.spawn(lambda: self._run_delete(environment_id))
+            self.spawn(lambda: self._run_delete(environment_id, reply_wait))
 
-    def _run_delete(self, environment_id: int) -> None:
+    def _run_delete(self, environment_id: int, reply_wait: bool = False) -> None:
         try:
+            if reply_wait:
+                self._sleep(REPLY_WAIT_SECONDS)
             with session_scope(self._sessions) as db:
                 environment = db.get(Environment, environment_id)
                 volumes = (

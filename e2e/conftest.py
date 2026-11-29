@@ -1,7 +1,9 @@
 """E2E テストの共通の部品。基盤一式（Caddy、基盤、SMB サーバー）を本物の Docker で動かして確かめる。"""
 
+import base64
 import json
 import os
+import shlex
 import socket
 import time
 import uuid
@@ -296,6 +298,39 @@ def run_in_environment(
     return int(result.exit_code), result.output.decode("utf-8", errors="replace")
 
 
+def applab(environment_id: int, *arguments: str, cwd: str = "/workspace") -> tuple[int, str, str]:
+    """環境のコンテナの中で、環境の利用者（node）として、作業フォルダで ``applab`` を実行する。
+
+    Returns:
+        終了コード、標準出力、標準エラー出力。
+    """
+    command = "applab " + " ".join(shlex.quote(argument) for argument in arguments)
+    result = environment_container(environment_id).exec_run(
+        ["bash", "-c", command], user="node", environment={"HOME": "/home/node"}, workdir=cwd, demux=True
+    )
+    stdout, stderr = result.output
+    return (
+        int(result.exit_code),
+        (stdout or b"").decode("utf-8", errors="replace"),
+        (stderr or b"").decode("utf-8", errors="replace"),
+    )
+
+
+def write_in_environment(environment_id: int, path: str, text: str) -> None:
+    """環境のコンテナの中に、環境の利用者（node）としてファイルを書く（``.env`` や ``.gitignore`` など）。"""
+    encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
+    code, output = run_in_environment(environment_id, f"printf %s {encoded} | base64 -d > {shlex.quote(path)}")
+    assert code == 0, output
+
+
+def make_workspace_repository(environment_id: int, ignore_dotenv: bool = True) -> None:
+    """作業フォルダそのものを Git リポジトリにする。既定では ``.gitignore`` に ``.env`` を書く。"""
+    code, output = run_in_environment(environment_id, "git init -q /workspace")
+    assert code == 0, output
+    if ignore_dotenv:
+        write_in_environment(environment_id, "/workspace/.gitignore", ".env\n")
+
+
 def environment_address(environment_id: int) -> str:
     """環境のコンテナの、環境専用のネットワークの中のアドレスを返す。"""
     container = environment_container(environment_id)
@@ -373,9 +408,9 @@ def smb_can_list(username: str, password: str, share: str) -> bool:
 
 # ---- 画面 ----
 
-def open_page(browser: Any) -> Any:
-    """ほかの利用者と分かれた、新しいブラウザーの画面を開く。"""
-    context = browser.new_context(locale="ja-JP")
+def open_page(browser: Any, locale: str = "ja-JP") -> Any:
+    """ほかの利用者と分かれた、新しいブラウザーの画面を開く。ブラウザの言語は ``locale`` で決める。"""
+    context = browser.new_context(locale=locale)
     context.set_default_timeout(15000)
     return context.new_page()
 

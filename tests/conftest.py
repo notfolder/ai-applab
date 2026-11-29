@@ -301,6 +301,7 @@ class FakeClaudecodeui:
         self.models: list[Any] = []
         self.calls: list[tuple[Any, ...]] = []
         self.users_by_url: dict[str, dict[str, str]] = {}
+        self.preferences_by_url: dict[str, dict[str, Any]] = {}
         self.down = False
         self.down_times = 0
         self.errors: dict[str, Exception] = {}
@@ -352,6 +353,19 @@ class FakeClaudecodeui:
 
     def complete_onboarding(self, token: str) -> None:
         self._enter("complete_onboarding", token)
+
+    @property
+    def preferences(self) -> dict[str, Any]:
+        """最後に接続した環境の claudecodeui の利用者の設定。"""
+        return self.preferences_by_url.setdefault(self.urls[-1] if self.urls else "", {})
+
+    def get_user_preferences(self, token: str) -> dict[str, Any]:
+        self._enter("get_user_preferences", token)
+        return dict(self.preferences)
+
+    def update_user_preferences(self, token: str, changes: dict[str, Any]) -> None:
+        self._enter("update_user_preferences", token, changes)
+        self.preferences.update(changes)
 
     def start_conversation(
         self,

@@ -24,6 +24,7 @@ from applab.errors import DomainError
 from applab.models import ConnectionSettings, Environment
 from applab.services.shares import ShareService
 from applab.services.skill_sets import SkillSetService, chown_tree
+from applab.services.ui_language import DEFAULT_UI_LANGUAGE, normalize_ui_language
 
 logger = logging.getLogger("applab.provisioner")
 
@@ -120,20 +121,27 @@ class EnvironmentProvisioner:
     # ---- 用意の実行 ----
 
     def run_provisioning(
-        self, environment_id: int, first: bool, obsolete_volumes: Sequence[str] = ()
+        self,
+        environment_id: int,
+        first: bool,
+        obsolete_volumes: Sequence[str] = (),
+        ui_language: str = DEFAULT_UI_LANGUAGE,
     ) -> None:
         """環境の用意を実行する（作成、再開、作り直しに共通）。
 
         終わったら状態を稼働中にする。セットの取得、コンテナの起動、claudecodeui の起動に失敗したら、
         状態をエラーにして理由を記録する。NAS、入れ子の Docker、最初の会話の失敗は警告にとどめる。
+        初回の作成では、claudecodeui に利用者を登録したあと、最初の会話の前に画面の言語を書き込む
+        （失敗しても動作ログに出すだけで続ける）。
 
         Args:
             environment_id: 環境の番号。
             first: 初回の作成なら True。再開と作り直しなら False。
             obsolete_volumes: 古いコンテナを消したあとに消す、使わなくなった NAS の保存領域の名前。
+            ui_language: 環境の画面の言語（claudecodeui の言語の値）。初回の作成でだけ使う。
         """
         try:
-            warnings = self._provision(environment_id, first, obsolete_volumes)
+            warnings = self._provision(environment_id, first, obsolete_volumes, ui_language)
         except DomainError as error:
             logger.error(
                 "環境 %d の用意に失敗しました: %s（手順: %s、原因: %s）",
@@ -151,7 +159,9 @@ class EnvironmentProvisioner:
         self._update(environment_id, state="running", error_message=None, **warnings)
         logger.info("環境 %d を稼働中にしました", environment_id)
 
-    def _provision(self, environment_id: int, first: bool, obsolete_volumes: Sequence[str]) -> dict[str, bool]:
+    def _provision(
+        self, environment_id: int, first: bool, obsolete_volumes: Sequence[str], ui_language: str
+    ) -> dict[str, bool]:
         settings = self._settings
         with session_scope(self._sessions) as db:
             environment = db.get(Environment, environment_id)
@@ -187,7 +197,7 @@ class EnvironmentProvisioner:
                 if entry is None:
                     raise _failure(SET_FAILED, "セットの定義の確認")
                 try:
-                    version, first_prompt = self._skill_sets.apply_skill_set(entry, home_dir, workspace_dir)
+                    version, first_prompt = self._skill_sets.apply_skill_set(entry, home_dir)
                 except (GitError, OSError) as error:
                     raise _failure(SET_FAILED, "セットの取得と配置") from error
                 self._update(environment_id, set_version=version)
@@ -242,6 +252,7 @@ class EnvironmentProvisioner:
                 client.complete_onboarding(token)
             except ClaudecodeuiError as error:
                 raise _failure(START_FAILED, "claudecodeui への利用者の登録") from error
+            self.write_ui_language(environment_id, client, token, ui_language)
             if first_prompt:
                 try:
                     model = connection_values.get("ai_model") if connection_values.get("ai_mode") == "endpoint" else None
@@ -255,6 +266,53 @@ class EnvironmentProvisioner:
             "warning_nas": nas_failed,
             "warning_docker": docker_failed,
         }
+
+    def write_ui_language(
+        self, environment_id: int, client: ClaudecodeuiClient, token: str, ui_language: str
+    ) -> bool:
+        """claudecodeui の利用者の設定の言語を書き換える。失敗したら動作ログに出すだけで続ける。
+
+        Args:
+            environment_id: 環境の番号（ログ用）。
+            client: 環境の中の claudecodeui の連携ライブラリ。
+            token: 画面のトークン。
+            ui_language: 書き込む言語（claudecodeui の言語の値）。
+
+        Returns:
+            書き込めたら True。
+        """
+        try:
+            client.update_user_preferences(token, {"userLanguage": ui_language})
+        except ClaudecodeuiError as error:
+            logger.error("環境 %d の画面の言語を書き込めませんでした: %s", environment_id, type(error).__name__)
+            return False
+        return True
+
+    def read_ui_language(self, environment_id: int) -> str:
+        """環境の画面（claudecodeui）の言語を読む。
+
+        記録してあるパスワードで環境の claudecodeui にログインし、利用者の設定の言語を読む。
+
+        Args:
+            environment_id: 環境の番号。
+
+        Returns:
+            claudecodeui の言語の値。設定が無い、一覧に無い、読めなかったときは ``en``。
+        """
+        with session_scope(self._sessions) as db:
+            environment = db.get(Environment, environment_id)
+            if environment is None or not environment.ui_password:
+                return DEFAULT_UI_LANGUAGE
+            username = environment.owner.username
+            password = environment.ui_password
+        client = self._claudecodeui(self.ui_url(environment_id))
+        try:
+            token = client.login(username, password)
+            preferences = client.get_user_preferences(token)
+        except ClaudecodeuiError as error:
+            logger.error("環境 %d の画面の言語を読めませんでした: %s", environment_id, type(error).__name__)
+            return DEFAULT_UI_LANGUAGE
+        return normalize_ui_language(preferences.get("userLanguage"))
 
     def connect_core(self, environment_id: int) -> None:
         """Caddy と基盤を、環境専用のネットワークにつなぐ。すでにつながっていれば何もしない。"""
