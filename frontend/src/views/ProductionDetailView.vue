@@ -69,6 +69,15 @@ function monitoringLabel(state: string): string {
   return MONITORING_LABELS[state] ?? state
 }
 
+/** リモートの既定のブランチの名前。分からなければ基盤が返した文言。 */
+function defaultBranchLabel(detail: ProductionDetail): string {
+  const branch = detail.default_branch
+  if (!branch) {
+    return '分かりません'
+  }
+  return branch.name || branch.message || '分かりません'
+}
+
 function shortCommit(commit: string): string {
   return commit.slice(0, 7)
 }
@@ -416,9 +425,12 @@ onBeforeUnmount(() => {
           <form v-if="canRelease(production.state)" class="inline-form" @submit.prevent="onRelease">
             <label class="inline-label" for="prod-commit">コミット</label>
             <input id="prod-commit" v-model="releaseCommit" class="text-input" type="text" autocomplete="off" data-testid="prod-commit-input" />
-            <span class="muted">（空なら最新）</span>
+            <span class="muted" data-testid="prod-commit-hint">（空ならリモートの既定のブランチの最新）</span>
             <v-btn type="submit" color="primary" data-testid="prod-release">リリース</v-btn>
           </form>
+          <div class="muted" data-testid="prod-default-branch">
+            リモートの既定のブランチ: {{ defaultBranchLabel(production) }}
+          </div>
           <form v-if="canRelease(production.state)" class="inline-form op-line" @submit.prevent="onRestart">
             <label class="inline-label" for="prod-service">サービス</label>
             <input id="prod-service" v-model="restartService" class="text-input" type="text" autocomplete="off" data-testid="prod-service-input" />

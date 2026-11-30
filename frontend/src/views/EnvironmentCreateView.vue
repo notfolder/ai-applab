@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// 環境の作成画面。名前とセットを決めて環境を作る。成功したら環境の一覧画面へ移る。
+// 環境の作成画面。名前とセットと、必要なら clone するリポジトリの URL を決めて環境を作る。
+// 成功したら環境の一覧画面へ移る。
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
@@ -10,6 +11,8 @@ const router = useRouter()
 const name = ref('')
 // 選んだセットの名前。空は「選ばない」
 const setName = ref('')
+// clone するリポジトリの URL。空なら空の環境を作る
+const repositoryUrl = ref('')
 const skillSets = ref<SkillSet[]>([])
 const remaining = ref<number | null>(null)
 const maxCount = ref<number | null>(null)
@@ -17,11 +20,12 @@ const error = ref<ShownError | null>(null)
 const submitting = ref(false)
 
 /** エラーを出す場所。入力欄に結びつくものはその欄の下、それ以外は画面の上。 */
-function errorAt(place: 'top' | 'name' | 'set_name'): string {
+function errorAt(place: 'top' | 'name' | 'set_name' | 'repository_url'): string {
   if (!error.value) {
     return ''
   }
-  const field = error.value.field === 'name' || error.value.field === 'set_name' ? error.value.field : 'top'
+  const known = ['name', 'set_name', 'repository_url']
+  const field = error.value.field && known.includes(error.value.field) ? error.value.field : 'top'
   return field === place ? error.value.message : ''
 }
 
@@ -43,7 +47,7 @@ async function onSubmit(): Promise<void> {
   submitting.value = true
   error.value = null
   try {
-    await createEnvironment(name.value, setName.value)
+    await createEnvironment(name.value, setName.value, repositoryUrl.value)
     await router.push('/environments')
   } catch (caught) {
     error.value = shownError(caught)
@@ -111,6 +115,21 @@ onMounted(() => void load())
           </label>
           <div v-if="errorAt('set_name')" class="field-error" data-testid="create-error">{{ errorAt('set_name') }}</div>
         </fieldset>
+
+        <div class="form-field">
+          <label for="create-repository">clone するリポジトリの URL（空なら空の環境を作ります）</label>
+          <input
+            id="create-repository"
+            v-model="repositoryUrl"
+            class="text-input"
+            type="text"
+            autocomplete="off"
+            data-testid="create-repository"
+          />
+          <div v-if="errorAt('repository_url')" class="field-error" data-testid="create-error">
+            {{ errorAt('repository_url') }}
+          </div>
+        </div>
 
         <div class="inline-form">
           <v-btn type="submit" color="primary" :disabled="submitting" data-testid="create-submit">作成</v-btn>

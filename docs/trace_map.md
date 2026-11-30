@@ -211,8 +211,8 @@
 | `DS-IF-SETTINGS-COMMAND-WITH-REPOSITORY` | `environment/tools/applab.py::call_platform` | 環境の中のコマンド専用の API の呼び出し |
 | `DS-IF-LOGIN-SCREEN` | `frontend/src/views/LoginView.vue::LoginView` | 画面 |
 | `DS-IF-ENVIRONMENT-LIST-SCREEN-WITH-PRODUCTION` | `frontend/src/views/EnvironmentListView.vue::EnvironmentListView` | 画面 |
-| `DS-IF-ENVIRONMENT-CREATE-SCREEN` | `frontend/src/views/EnvironmentCreateView.vue::EnvironmentCreateView` | 画面 |
-| `DS-IF-ENVIRONMENT-DETAIL-SCREEN-WITH-PRODUCTION` | `frontend/src/views/EnvironmentDetailView.vue::EnvironmentDetailView` | 画面 |
+| `DS-IF-ENVIRONMENT-CREATE-SCREEN-WITH-REPOSITORY` | `frontend/src/views/EnvironmentCreateView.vue::EnvironmentCreateView` | 画面 |
+| `DS-IF-ENVIRONMENT-DETAIL-SCREEN-WITH-PROJECT-WARNING` | `frontend/src/views/EnvironmentDetailView.vue::EnvironmentDetailView` | 画面 |
 | `DS-IF-PERSONAL-SETTINGS-SCREEN-WITH-NOTIFICATION-ADDRESS` | `frontend/src/views/PersonalSettingsView.vue::PersonalSettingsView` | 画面 |
 | `DS-IF-USER-ADMIN-SCREEN-WITH-OWNER-TRANSFER` | `frontend/src/views/UserAdminView.vue::UserAdminView` | 画面 |
 | `DS-TS-USER-ADMINISTRATION-E2E` | `e2e/test_users_and_settings.py::test_user_administration` | E2E テスト |
@@ -365,7 +365,7 @@
 | `DS-FN-READ-DOTENV-SECRETS-FROM-APP-FOLDER` | `environment/tools/applab_secrets.py::read_production_secret` | 関数（本番の秘密） |
 | `DS-SC-DOTENV-SECRETS-IN-APP-FOLDER` | `environment/tools/applab_secrets.py::production_secret_name` | 本番の秘密の変数の名前 APPLAB_PROD_<項目の名前> |
 | `DS-MD-PRODUCTION-DETAIL-VIEW` | `frontend/src/views/ProductionDetailView.vue` | 本番環境の詳細画面 |
-| `DS-IF-PRODUCTION-DETAIL-SCREEN` | `frontend/src/views/ProductionDetailView.vue::ProductionDetailView` | 画面 |
+| `DS-IF-PRODUCTION-DETAIL-SCREEN-WITH-DEFAULT-BRANCH` | `frontend/src/views/ProductionDetailView.vue::ProductionDetailView` | 画面 |
 | `DS-TS-PRODUCTION-CREATION-E2E` | `e2e/test_production.py::test_production_creation` | E2E テスト |
 | `DS-TS-RELEASE-E2E` | `e2e/test_production.py::test_release` | E2E テスト |
 | `DS-TS-AUTO-ROLLBACK-E2E` | `e2e/test_production.py::test_auto_rollback` | E2E テスト |

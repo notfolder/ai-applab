@@ -153,6 +153,8 @@ export interface ProductionDetail {
   nas_mounts: NasMount[]
   dotenv: DotenvItem[]
   relay_records: RelayRecord[]
+  /** リモートの既定のブランチの名前。分からなければ name が null で、message に理由の文言 */
+  default_branch: { name: string | null; message?: string }
 }
 
 /** 作成画面に出すセット。 */
@@ -411,8 +413,12 @@ export function listEnvironments(): Promise<EnvironmentSummary[]> {
 }
 
 /** 環境の作成を頼む。セットを選ばないときは `setName` を空にする。 */
-export function createEnvironment(name: string, setName: string): Promise<EnvironmentSummary> {
-  return request<EnvironmentSummary>('POST', '/api/environments', { name, set_name: setName || null })
+export function createEnvironment(name: string, setName: string, repositoryUrl = ''): Promise<EnvironmentSummary> {
+  return request<EnvironmentSummary>('POST', '/api/environments', {
+    name,
+    set_name: setName || null,
+    repository_url: repositoryUrl,
+  })
 }
 
 /** 環境の詳細を取得する。 */
