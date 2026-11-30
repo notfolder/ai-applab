@@ -358,8 +358,20 @@ def test_production_screen(make_user: Callable[..., dict[str, str]], login: Call
     page.get_by_test_id("dotenv-add").click()
     wait_until(lambda: "項目の名前は半角の英大文字、数字、下線にしてください" in page.get_by_test_id("dotenv-error").inner_text(),
                15, what="名前の規則の理由")
-    page.get_by_test_id("limit-memory").fill("3")
-    page.get_by_test_id("limit-wait").fill("4")
+    # 操作の実行中は画面が 3 秒ごとに詳細を取り直して入力欄を書き戻すので、取り直しが止まってから入れる
+    page.reload()
+    wait_until(lambda: page.get_by_test_id("prod-state").inner_text().strip() == "稼働中", 30, what="詳細画面")
+
+    def fill_limits() -> bool:
+        page.get_by_test_id("limit-memory").fill("3")
+        page.get_by_test_id("limit-wait").fill("4")
+        page.wait_for_timeout(1000)
+        return (page.get_by_test_id("limit-memory").input_value(), page.get_by_test_id("limit-wait").input_value()) == (
+            "3",
+            "4",
+        )
+
+    wait_until(fill_limits, 30, what="上限と起動を待つ時間の入力")
     page.get_by_test_id("limit-save").click()
     wait_production(api, x["id"], "running", 300, startup_wait_minutes=4)
     assert production_of(api, x["id"])["limits"]["memory_gb"] == 3
