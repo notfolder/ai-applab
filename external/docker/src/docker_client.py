@@ -201,6 +201,66 @@ class DockerClient:
         exit_code = inspected.get("ExitCode")
         return ExecResult(exit_code=-1 if exit_code is None else int(exit_code), output=text)
 
+    def exec_to_file(
+        self,
+        name: str,
+        command: Sequence[str],
+        path: str,
+        user: Optional[str] = None,
+        workdir: Optional[str] = None,
+    ) -> ExecResult:
+        """コンテナの中でコマンドを実行し、標準出力のバイト列を逐次ファイルに書き出す。
+
+        Args:
+            name: コンテナの名前か識別子。
+            command: 実行するコマンドと引数。
+            path: 標準出力を書き出すファイルの場所（呼び出す側から見た場所）。
+            user: 実行する利用者。
+            workdir: コマンドを実行するフォルダ。
+
+        Returns:
+            終了コードと、標準エラー出力。
+        """
+        errors: list[bytes] = []
+        try:
+            created = self.api.exec_create(
+                name, list(command), user=user or "", workdir=workdir, stdout=True, stderr=True
+            )
+            with open(path, "wb") as destination:
+                for stdout, stderr in self.api.exec_start(created["Id"], stream=True, demux=True):
+                    if stdout:
+                        destination.write(stdout)
+                    if stderr:
+                        errors.append(stderr)
+            inspected = self.api.exec_inspect(created["Id"])
+        except (APIError, DockerException) as error:
+            raise DockerError(str(error)) from error
+        except OSError as error:
+            raise DockerError(f"書き出し先のファイルに書けませんでした: {error}") from error
+        exit_code = inspected.get("ExitCode")
+        return ExecResult(
+            exit_code=-1 if exit_code is None else int(exit_code),
+            output=b"".join(errors).decode("utf-8", errors="replace"),
+        )
+
+    def update_container_resources(self, name: str, mem_limit: str, nano_cpus: int) -> None:
+        """動いているコンテナのまま、メモリと CPU の上限を変える。
+
+        Args:
+            name: コンテナの名前か識別子。
+            mem_limit: メモリの上限（例: ``2g``）。スワップを含めた上限も同じ値にする。
+            nano_cpus: CPU の上限（10 億分の 1 個の単位）。
+        """
+        try:
+            memory = docker.utils.parse_bytes(mem_limit)
+            response = self.api._post_json(
+                self.api._url("/containers/{0}/update", name),
+                data={"Memory": memory, "MemorySwap": memory, "NanoCpus": nano_cpus},
+            )
+            self.api._result(response, True)
+        except (APIError, DockerException) as error:
+            raise DockerError(str(error)) from error
+
     def create_network(self, name: str, subnet: str) -> None:
         """ネットワークを作る。同じ名前のネットワークがあれば何もしない。
 

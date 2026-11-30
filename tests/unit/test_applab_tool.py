@@ -188,10 +188,10 @@ def test_env_listは名前_セット_状態_公開アプリの数_新しい版�
     assert run("env", "list") == (
         0,
         [
-            "dev-env\t-\t稼働中\t1",
-            "set-env\tisdd\t停止中\t0\tセットに新しい版があります",
-            "new-env\t-\t作成中\t0",
-            "bad-env\t-\tエラー\t0",
+            "dev-env\t-\t稼働中\t1\t本番環境なし",
+            "set-env\tisdd\t停止中\t0\t本番環境なし\tセットに新しい版があります",
+            "new-env\t-\t作成中\t0\t本番環境なし",
+            "bad-env\t-\tエラー\t0\t本番環境なし",
         ],
         [],
     )
@@ -216,6 +216,7 @@ def test_env_showは1行に1項目(platform):
             "公開アプリ\tweb-app\thttp://applab.test:20000/",
             "SMB 共有\t\\\\applab.test\\taro-dev-env",
             "NAS のマウント\tteam/data\t/mnt/nas/data\t読み取りだけ",
+            "本番環境\t本番環境なし",
             "警告\tNAS に接続できませんでした",
         ],
         [],
@@ -497,7 +498,9 @@ def test_yesの無い無効化は知らせを出して何もせず終了コー�
         [],
         ["無効化すると、その利用者はログインできず、環境が停止します。無効化するときは --yes を付けて実行し直してください"],
     )
-    assert platform.calls == []
+    # --yes が無ければ、本番環境を持つかを見るために利用者の一覧だけを読む
+    assert platform.calls == [("GET", "/internal/users", None, None)]
+    platform.calls.clear()
     assert run("user", "disable", "dave", "--yes") == (0, ["利用者を無効化しました"], [])
     assert platform.calls == [("POST", "/internal/users/dave/disable", None, None)]
 
@@ -653,3 +656,222 @@ def test_自分の環境の確認に失敗したら依頼しない(monkeypatch):
     monkeypatch.setattr(tool, "call_platform", failing)
     assert run("env", "stop", "--env", "other-env") == (1, [], [UNREACHABLE])
     assert fake.calls == [("GET", "/internal/self", None, None)]
+
+
+# ---- 本番環境（applab prod） ----
+
+DETAIL = {
+    "state": "running",
+    "monitoring_state": "up",
+    "current": {"commit": "a" * 40, "released_at": "2026-11-30 10:00:00"},
+    "previous": {"commit": "b" * 40, "released_at": "2026-11-29 09:00:00"},
+    "last_result": "リリースしました",
+    "apps": [{"name": "web", "url": "http://applab.test:20010/"}],
+    "limits": {"memory_gb": 2, "cpus": 1, "memory_max": 4, "cpus_max": 2},
+    "startup_wait_minutes": 2,
+    "nas_mounts": [{"nas_path": "team", "target_path": "/mnt/nas/team", "read_only": True}],
+    "warnings": ["通知のメールを送れませんでした"],
+}
+
+
+@pytest.mark.parametrize(
+    "argv,call",
+    [
+        (["prod", "create"], ("POST", "/internal/production", None, None)),
+        (["prod", "stop", "--env", "other"], ("POST", "/internal/production/stop", None, {"env": "other"})),
+        (["prod", "resume"], ("POST", "/internal/production/resume", None, None)),
+        (["prod", "rollback", "--yes"], ("POST", "/internal/production/rollback", None, None)),
+        (["prod", "delete", "--yes"], ("DELETE", "/internal/production", None, None)),
+        (["prod", "restart"], ("POST", "/internal/production/restart", {"service": ""}, None)),
+        (["prod", "restart", "web"], ("POST", "/internal/production/restart", {"service": "web"}, None)),
+        (["prod", "env", "set", "WORKERS", "4"], ("PUT", "/internal/production/dotenv/WORKERS", {"value": "4", "is_secret": False}, None)),
+        (["prod", "env", "unset", "WORKERS"], ("DELETE", "/internal/production/dotenv/WORKERS", None, None)),
+        (["prod", "limit", "--memory", "3"], ("PUT", "/internal/production/limits", {"memory": 3, "cpus": None}, None)),
+        (["prod", "limit", "--cpus", "2", "--memory", "4"], ("PUT", "/internal/production/limits", {"memory": 4, "cpus": 2}, None)),
+    ],
+)
+def test_prodの操作は呼ぶAPIと依頼を受け付けました(platform, argv, call):
+    code, out, err = run(*argv)
+    assert (code, out, err) == (0, [ACCEPTED], [])
+    assert platform.requests() == [call]
+
+
+def test_prod_releaseはコミットしていない変更の印を知らせる(platform):
+    platform.responses[("POST", "/internal/production/release")] = {"uncommitted": True}
+    code, out, _err = run("prod", "release", "--commit", "v1.0")
+    assert (code, out) == (0, ["コミットしていない変更は含めていません", ACCEPTED])
+    assert platform.requests() == [("POST", "/internal/production/release", {"commit": "v1.0"}, None)]
+    platform.responses[("POST", "/internal/production/release")] = {"uncommitted": False}
+    assert run("prod", "release")[1] == [ACCEPTED]
+
+
+def test_prod_showは1行に1項目(platform):
+    platform.responses[("GET", "/internal/production")] = DETAIL
+    code, out, _err = run("prod", "show")
+    assert code == 0
+    assert out == [
+        "状態\t稼働中",
+        "監視\t動いている",
+        "今の版\t" + "a" * 40 + "\t2026-11-30 10:00:00",
+        "前の版\t" + "b" * 40 + "\t2026-11-29 09:00:00",
+        "最後の結果\tリリースしました",
+        "公開アプリ\tweb\thttp://applab.test:20010/",
+        "上限\tメモリ 2GB（最大 4GB）、CPU 1 個（最大 2 個）",
+        "起動を待つ時間\t2 分",
+        "NAS のマウント\tteam\t/mnt/nas/team\t読み取りだけ",
+        "警告\t通知のメールを送れませんでした",
+    ]
+
+
+def test_prod_showの無しと状態の名前(platform):
+    platform.responses[("GET", "/internal/production")] = {
+        **DETAIL, "state": "startup_failed", "monitoring_state": "unmonitored", "current": None, "previous": None,
+        "last_result": None, "apps": [], "nas_mounts": [], "warnings": [],
+    }
+    out = run("prod", "show")[1]
+    assert out[:5] == ["状態\t起動しませんでした", "監視\t監視していない", "今の版\t無し", "前の版\t無し", "最後の結果\t無し"]
+
+
+def test_prod_rollbackはyesが無ければ知らせて終了コード1(platform):
+    platform.responses[("GET", "/internal/production")] = DETAIL
+    code, out, err = run("prod", "rollback")
+    assert (code, out) == (1, [])
+    assert err == ["前の版（bbbbbbb）に戻します。データは戻りません。戻すときは --yes を付けて実行し直してください"]
+    platform.responses[("GET", "/internal/production")] = {**DETAIL, "previous": None}
+    code, out, err = run("prod", "rollback")
+    assert (code, err) == (1, ["戻せる前の版がありません"])
+    assert all(call[0] == "GET" for call in platform.requests())
+
+
+def test_prod_deleteはyesが無ければ知らせて終了コード1(platform):
+    code, out, err = run("prod", "delete")
+    assert (code, out) == (1, [])
+    assert err == ["本番のデータも消えます。戻せません。削除するときは --yes を付けて実行し直してください"]
+    assert platform.requests() == [("GET", "/internal/production", None, None)]
+
+
+def test_prod_deleteは本番環境が無ければその文言(platform):
+    platform.error = "本番環境はありません"
+    code, _out, err = run("prod", "delete")
+    assert (code, err) == (1, ["本番環境はありません"])
+
+
+def test_prod_env_listと0件(platform):
+    platform.responses[("GET", "/internal/production/dotenv")] = [
+        {"name": "DB_PASSWORD", "value": "****1234", "is_secret": True},
+        {"name": "WORKERS", "value": "4", "is_secret": False},
+    ]
+    assert run("prod", "env", "list")[1] == ["DB_PASSWORD\t****1234", "WORKERS\t4"]
+    platform.responses[("GET", "/internal/production/dotenv")] = []
+    assert run("prod", "env", "list")[1] == ["項目はありません"]
+
+
+def test_prod_env_secretはenvのAPPLAB_PRODの変数から読み引数に出さない(platform, repository):
+    repository("APPLAB_PROD_DB_PASSWORD=very-secret-value\n")
+    code, out, _err = run("prod", "env", "secret", "DB_PASSWORD")
+    assert (code, out) == (0, [ACCEPTED])
+    assert platform.requests() == [
+        ("PUT", "/internal/production/dotenv/DB_PASSWORD", {"value": "very-secret-value", "is_secret": True}, None)
+    ]
+
+
+def test_prod_env_secretは変数が無ければ断る(platform, repository):
+    repository("OTHER=1\n")
+    code, _out, err = run("prod", "env", "secret", "DB_PASSWORD")
+    assert (code, err) == (1, [".env に APPLAB_PROD_DB_PASSWORD がありません"])
+    assert platform.requests() == []
+
+
+def test_prod_wait(platform):
+    code, out, _err = run("prod", "wait", "10")
+    assert (code, out) == (0, ["起動を待つ時間を変えました"])
+    assert platform.requests() == [("PUT", "/internal/production/startup-wait", {"minutes": 10}, None)]
+
+
+def test_prod_audit(platform):
+    platform.responses[("GET", "/internal/production/relay-records")] = [
+        {"recorded_at": "2026-11-30 10:00:01", "operation": "stop", "command": "", "refused": True},
+        {"recorded_at": "2026-11-30 10:00:00", "operation": "exec", "command": "ls -la", "refused": False},
+    ]
+    assert run("prod", "audit")[1] == ["2026-11-30 10:00:01\tstop\t\t断った", "2026-11-30 10:00:00\texec\tls -la"]
+    platform.responses[("GET", "/internal/production/relay-records")] = []
+    assert run("prod", "audit")[1] == ["記録はありません"]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["prod"], ["prod", "nope"], ["prod", "limit"], ["prod", "wait"], ["prod", "env"], ["prod", "env", "set", "A"],
+     ["prod", "restart", "a", "b"], ["prod", "show", "--prod"]],
+)
+def test_prodの使い方の誤り(platform, argv):
+    code, _out, err = run(*argv)
+    assert code == 1
+    assert err[0] == "使い方:"
+
+
+def test_prodの基盤のエラーはその文言(platform):
+    platform.error = "ほかの操作を実行中です"
+    assert run("prod", "stop")[2] == ["ほかの操作を実行中です"]
+
+
+# ---- --prod ----
+
+
+def test_prodを付けた公開アプリと開ける人はprod1を付ける(platform):
+    platform.responses[("GET", "/internal/apps")] = [APP]
+    assert run("app", "list", "--prod")[0] == 0
+    assert run("app", "add", "web-app", "3000", "--prod")[0] == 0
+    assert run("viewer", "add", "web-app", "jiro", "--prod")[0] == 0
+    assert run("viewer", "list", "web-app", "--prod")[0] == 0
+    queries = [call[3] for call in platform.requests()]
+    assert queries == [{"prod": "1"}] * 4
+
+
+def test_prodを付けたNASのマウントは本番環境を作り直す知らせ(platform):
+    code, out, _err = run("nas", "add", "team", "/mnt/nas/team", "--prod")
+    assert (code, out) == (0, ["本番環境を作り直します。本番のアプリが止まります", ACCEPTED])
+    code, out, _err = run("nas", "remove", "/mnt/nas/team", "--prod", "--env", "other")
+    assert out == ["本番環境を作り直します。本番のアプリが止まります", ACCEPTED]
+    assert platform.requests()[-1][3] == {"env": "other", "prod": "1", "target_path": "/mnt/nas/team"}
+    code, out, _err = run("nas", "add", "team", "/mnt/nas/team")
+    assert out == ["環境を作り直します。会話が中断します", ACCEPTED]
+
+
+# ---- env list / env show / user ----
+
+
+def test_env_listとshowに本番環境の状態(platform):
+    platform.responses[("GET", "/internal/environments")] = [
+        {"name": "stock", "set_name": None, "state": "running", "app_count": 1, "production": {"state": "running"}},
+        {"name": "other", "set_name": "isdd", "state": "stopped", "app_count": 0, "production": None, "has_set_update": True},
+    ]
+    assert run("env", "list")[1] == ["stock\t-\t稼働中\t1\t稼働中", "other\tisdd\t停止中\t0\t本番環境なし\tセットに新しい版があります"]
+    platform.responses[("GET", "/internal/environment")] = {
+        "state": "running", "screen_url": "u", "apps": [], "share": {"path": "p"}, "nas_mounts": [],
+        "production": {"state": "releasing"}, "warnings": ["NAS に接続できませんでした"],
+    }
+    out = run("env", "show")[1]
+    assert out[-2:] == ["本番環境\tリリース中", "警告\tNAS に接続できませんでした"]
+    platform.responses[("GET", "/internal/environment")]["production"] = None
+    assert "本番環境\t本番環境なし" in run("env", "show")[1]
+
+
+def test_user_disableは本番環境を持つ利用者なら知らせる(platform):
+    platform.responses[("GET", "/internal/users")] = [
+        {"username": "taro", "has_production": True},
+        {"username": "jiro", "has_production": False},
+    ]
+    code, _out, err = run("user", "disable", "taro")
+    assert code == 1
+    assert err == [
+        "無効化すると、その利用者はログインできず、環境が停止します。無効化するときは --yes を付けて実行し直してください",
+        "この利用者の本番環境が止まります。部門の人が使っているなら、先に持ち主を変えてください",
+    ]
+    assert len(run("user", "disable", "jiro")[2]) == 1
+
+
+def test_user_transfer(platform):
+    code, out, _err = run("user", "transfer", "taro", "stock", "jiro")
+    assert (code, out) == (0, [ACCEPTED])
+    assert platform.requests() == [("POST", "/internal/users/taro/environments/stock/transfer", {"new_owner": "jiro"}, None)]
+    assert run("user", "transfer", "taro", "stock")[0] == 1

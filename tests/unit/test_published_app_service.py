@@ -157,3 +157,77 @@ def test_やり直しは3回までで_それでも重なれば断って行を残
     assert len(calls) == 3
     with session_scope(platform.services.sessions) as db:
         assert apps.count_for(db, env) == 1
+
+
+def add_production(platform, environment_id, state="running"):
+    from applab.models import ProductionEnvironment
+
+    with session_scope(platform.services.sessions) as db:
+        production = ProductionEnvironment(environment_id=environment_id, state=state, memory_gb=2, cpus=1, subnet_index=environment_id)
+        db.add(production)
+        db.flush()
+        return production.id
+
+
+def test_本番環境の公開アプリは環境と同じ名前とポートでも登録でき_ポートは共通の範囲(platform, owner, env):
+    apps = platform.services.published_apps
+    production_id = add_production(platform, env)
+    first = apps.register(env, "web-app", 3000)
+    second = apps.register(env, "web-app", 3000, production_id=production_id)
+    assert (first["public_port"], second["public_port"]) == (20000, 20001)
+    assert (second["environment_id"], second["production_id"]) == (None, production_id)
+    assert [viewer["username"] for viewer in second["viewers"]] == ["taro"]
+    assert second["viewers"][0]["is_owner"] is True
+    assert apps.environment_id_of(second["id"]) == env
+    assert apps.is_production_app(second["id"]) is True
+    assert apps.is_production_app(first["id"]) is False
+    assert [app["name"] for app in apps.list_apps(env)] == ["web-app"]
+    assert [app["production_id"] for app in apps.list_apps(env, production_id)] == [production_id]
+
+
+def test_本番環境の公開アプリの数は本番環境ごとに数える(make_platform):
+    platform = make_platform(max_published_apps_per_environment=2)
+    owner = platform.add_user("taro")
+    env = platform.create_environment(owner)
+    production_id = add_production(platform, env)
+    apps = platform.services.published_apps
+    apps.register(env, "app-1", 3000)
+    apps.register(env, "app-2", 3001)
+    apps.register(env, "app-1", 3000, production_id=production_id)
+    apps.register(env, "app-2", 3001, production_id=production_id)
+    with pytest.raises(DomainError) as caught:
+        apps.register(env, "app-3", 3002, production_id=production_id)
+    assert caught.value.message == "公開アプリは 2 個までです"
+
+
+def test_本番環境の公開アプリの名前とポートの重複は本番環境の中で断る(platform, owner, env):
+    apps = platform.services.published_apps
+    production_id = add_production(platform, env)
+    apps.register(env, "web-app", 3000, production_id=production_id)
+    with pytest.raises(DomainError) as caught:
+        apps.register(env, "web-app", 3001, production_id=production_id)
+    assert caught.value.message == "その名前の公開アプリがあります"
+    with pytest.raises(DomainError) as caught:
+        apps.register(env, "other", 3000, production_id=production_id)
+    assert caught.value.message == "そのポート番号は登録済みです"
+
+
+def test_本番環境の公開アプリの開ける人の操作(platform, owner, env):
+    apps = platform.services.published_apps
+    platform.add_user("jiro")
+    production_id = add_production(platform, env)
+    app = apps.register(env, "web-app", 3000, production_id=production_id)
+    assert [v["username"] for v in apps.add_viewer(app["id"], "jiro")["viewers"]] == ["taro", "jiro"]
+    assert apps.set_visibility(app["id"], "all")["visibility"] == "all"
+    with pytest.raises(DomainError) as caught:
+        apps.remove_viewer(app["id"], "taro")
+    assert caught.value.message == "持ち主は外せません"
+    assert [v["username"] for v in apps.remove_viewer(app["id"], "jiro")["viewers"]] == ["taro"]
+
+
+def test_ほかの環境の本番環境には登録できない(platform, owner, env):
+    other = platform.create_environment(owner, "other-env")
+    production_id = add_production(platform, other)
+    with pytest.raises(DomainError) as caught:
+        platform.services.published_apps.register(env, "web-app", 3000, production_id=production_id)
+    assert caught.value.status == 404

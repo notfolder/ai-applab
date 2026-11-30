@@ -291,3 +291,46 @@ def test_無効な利用者のパスワードを再設定してもSMBサーバ�
     platform.services.users.reset_password(taro, "reset-pass-0003")
     assert platform.docker.smb_users["taro"] == {"password": "reset-pass-0003", "enabled": False}
     assert stored_user(platform, "taro")["is_active"] is False
+
+
+def test_一覧に本番環境を持つかを付ける(platform):
+    from applab.models import ProductionEnvironment
+
+    owner = platform.add_user("taro")
+    platform.add_user("jiro")
+    environment_id = platform.create_environment(owner)
+    with session_scope(platform.services.sessions) as db:
+        db.add(ProductionEnvironment(environment_id=environment_id, state="running", memory_gb=2, cpus=1, subnet_index=0))
+    flags = {user["username"]: user["has_production"] for user in platform.services.users.list_users()}
+    assert flags == {"taro": True, "jiro": False}
+    assert platform.services.users.list_environments_of(owner) == [
+        {"id": environment_id, "name": "dev-env", "has_production": True}
+    ]
+
+
+def test_無効化では環境に続けて本番環境の停止を頼む(platform):
+    from applab.services.users import UserService
+
+    calls = []
+
+    class FakeProductions:
+        def stop_productions_of_user(self, user_id):
+            calls.append(("production", user_id))
+
+    class FakeEnvironments:
+        spawn = staticmethod(lambda job: job())
+
+        def stop_environments_of_user(self, user_id):
+            calls.append(("environment", user_id))
+
+    owner = platform.add_user("taro")
+    service = UserService(
+        platform.services.sessions,
+        platform.services.hasher,
+        platform.services.shares,
+        FakeEnvironments(),
+        productions=FakeProductions(),
+    )
+    admin_id = platform.add_user("boss", admin=True)
+    service.disable(admin_id, owner)
+    assert calls == [("environment", owner), ("production", owner)]

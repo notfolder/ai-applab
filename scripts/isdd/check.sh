@@ -8,13 +8,13 @@
 #      要件ごとの実装済み判定の表を出す。--strict では不合格・未実行・要再実行を失敗扱いにする
 set -u
 cd "$(dirname "$0")/../.."
-python3 scripts/isdd/trace_map_checker.py "docs/detail_design.md" "docs/trace_map.md" "src" "frontend/src" "environment/tools" "external/docker/src" "external/claudecodeui/src" "external/nas/src" "external/skill-set-repository/src" --active-change "docs/active_change" --tests "e2e" --granularity "class" "$@"
+python3 scripts/isdd/trace_map_checker.py "docs/detail_design.md" "docs/trace_map.md" "src" "frontend/src" "environment/tools" "external/docker/src" "external/claudecodeui/src" "external/mail/src" "external/nas/src" "external/skill-set-repository/src" --active-change "docs/active_change" --tests "e2e" --granularity "class" "$@"
 trace_status=$?
 echo
-python3 scripts/isdd/dependency_checker.py scripts/isdd/dependencies.json "src" "frontend/src" "environment/tools" "external/docker/src" "external/claudecodeui/src" "external/nas/src" "external/skill-set-repository/src"
+python3 scripts/isdd/dependency_checker.py scripts/isdd/dependencies.json "src" "frontend/src" "environment/tools" "external/docker/src" "external/claudecodeui/src" "external/mail/src" "external/nas/src" "external/skill-set-repository/src"
 dep_status=$?
 echo
-python3 scripts/isdd/acceptance_checker.py "docs/requirements.md" "docs/detail_design.md" "docs/trace_map.md" --junit "e2e/results/*.xml" --active-change "docs/active_change" --tests "e2e" --src "src" --src "frontend/src" --src "environment/tools" --src "external/docker/src" --src "external/claudecodeui/src" --src "external/nas/src" --src "external/skill-set-repository/src" "$@"
+python3 scripts/isdd/acceptance_checker.py "docs/requirements.md" "docs/detail_design.md" "docs/trace_map.md" --junit "e2e/results/*.xml" --active-change "docs/active_change" --tests "e2e" --src "src" --src "frontend/src" --src "environment/tools" --src "external/docker/src" --src "external/claudecodeui/src" --src "external/mail/src" --src "external/nas/src" --src "external/skill-set-repository/src" "$@"
 acc_status=$?
 [ $trace_status -ne 0 ] && exit $trace_status
 [ $dep_status -ne 0 ] && exit $dep_status

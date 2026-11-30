@@ -2,6 +2,7 @@
 
 どの API も、ヘッダーの環境の合言葉から持ち主と呼び出した環境を割り出し、持ち主の立場で、
 画面の API と同じ業務の処理を呼ぶ。対象の環境は、クエリの ``env`` に名前で指定する（空なら呼び出した環境）。
+公開アプリ、開ける人、NAS のマウントの API は、クエリ ``prod=1`` で対象の環境の本番環境を指す。
 """
 
 from types import SimpleNamespace
@@ -37,10 +38,27 @@ def _detail(services: SimpleNamespace, caller: dict[str, Any], env: str) -> dict
     return detail
 
 
-def _app_id(services: SimpleNamespace, caller: dict[str, Any], env: str, name: str) -> int:
-    target = _target(services, caller, env)
-    app_id: int = services.settings_command.find_app_id(target["environment_id"], name)
+def _is_prod(prod: str) -> bool:
+    return prod in ("1", "true", "yes")
+
+
+def _app_target(services: SimpleNamespace, caller: dict[str, Any], env: str, prod: str) -> dict[str, Any]:
+    """公開アプリと NAS のマウントの対象（``prod=1`` なら本番環境）を選ぶ。"""
+    if _is_prod(prod):
+        target: dict[str, Any] = services.settings_command.resolve_target_production(caller, env)
+        return target
+    return {**_target(services, caller, env), "production_id": None}
+
+
+def _app_id(services: SimpleNamespace, caller: dict[str, Any], env: str, name: str, prod: str = "") -> int:
+    target = _app_target(services, caller, env, prod)
+    app_id: int = services.settings_command.find_app_id(target["environment_id"], name, target["production_id"])
     return app_id
+
+
+def _production_target(services: SimpleNamespace, caller: dict[str, Any], env: str) -> dict[str, Any]:
+    target: dict[str, Any] = services.settings_command.resolve_target_production(caller, env)
+    return target
 
 
 def _admin_target_user(services: SimpleNamespace, caller: dict[str, Any], username: str) -> int:
@@ -166,10 +184,17 @@ def delete_environment(
 @router.get("/apps")
 def list_apps(
     env: str = Query(default=""),
+    prod: str = Query(default=""),
     caller: dict[str, Any] = Depends(command_caller),
     services: SimpleNamespace = Depends(get_services),
 ) -> list[dict[str, Any]]:
     """公開アプリの一覧（開ける人の範囲と開ける人を含む）を返す。"""
+    if _is_prod(prod):
+        target = _production_target(services, caller, env)
+        result: list[dict[str, Any]] = services.published_apps.list_apps(
+            target["environment_id"], target["production_id"]
+        )
+        return result
     apps: list[dict[str, Any]] = _detail(services, caller, env)["apps"]
     return apps
 
@@ -177,14 +202,15 @@ def list_apps(
 @router.post("/apps")
 def register_app(
     env: str = Query(default=""),
+    prod: str = Query(default=""),
     payload: dict[str, Any] = Body(default_factory=dict),
     caller: dict[str, Any] = Depends(command_caller),
     services: SimpleNamespace = Depends(get_services),
 ) -> dict[str, Any]:
     """公開アプリを登録して URL を発行する。"""
-    target = _target(services, caller, env)
+    target = _app_target(services, caller, env, prod)
     result: dict[str, Any] = services.published_apps.register(
-        target["environment_id"], payload.get("name"), payload.get("port")
+        target["environment_id"], payload.get("name"), payload.get("port"), production_id=target["production_id"]
     )
     return result
 
@@ -193,11 +219,12 @@ def register_app(
 def unpublish_app(
     name: str,
     env: str = Query(default=""),
+    prod: str = Query(default=""),
     caller: dict[str, Any] = Depends(command_caller),
     services: SimpleNamespace = Depends(get_services),
 ) -> dict[str, Any]:
     """公開を取り下げる。"""
-    services.published_apps.unpublish(_app_id(services, caller, env, name))
+    services.published_apps.unpublish(_app_id(services, caller, env, name, prod))
     return {}
 
 
@@ -205,13 +232,14 @@ def unpublish_app(
 def set_visibility(
     name: str,
     env: str = Query(default=""),
+    prod: str = Query(default=""),
     payload: dict[str, Any] = Body(default_factory=dict),
     caller: dict[str, Any] = Depends(command_caller),
     services: SimpleNamespace = Depends(get_services),
 ) -> dict[str, Any]:
     """開ける人の範囲を切り替える。"""
     result: dict[str, Any] = services.published_apps.set_visibility(
-        _app_id(services, caller, env, name), payload.get("visibility")
+        _app_id(services, caller, env, name, prod), payload.get("visibility")
     )
     return result
 
@@ -220,13 +248,14 @@ def set_visibility(
 def add_viewer(
     name: str,
     env: str = Query(default=""),
+    prod: str = Query(default=""),
     payload: dict[str, Any] = Body(default_factory=dict),
     caller: dict[str, Any] = Depends(command_caller),
     services: SimpleNamespace = Depends(get_services),
 ) -> dict[str, Any]:
     """開ける人を足す。"""
     result: dict[str, Any] = services.published_apps.add_viewer(
-        _app_id(services, caller, env, name), payload.get("username")
+        _app_id(services, caller, env, name, prod), payload.get("username")
     )
     return result
 
@@ -236,11 +265,14 @@ def remove_viewer(
     name: str,
     username: str,
     env: str = Query(default=""),
+    prod: str = Query(default=""),
     caller: dict[str, Any] = Depends(command_caller),
     services: SimpleNamespace = Depends(get_services),
 ) -> dict[str, Any]:
     """開ける人を外す。"""
-    result: dict[str, Any] = services.published_apps.remove_viewer(_app_id(services, caller, env, name), username)
+    result: dict[str, Any] = services.published_apps.remove_viewer(
+        _app_id(services, caller, env, name, prod), username
+    )
     return result
 
 
@@ -291,44 +323,236 @@ def remove_share_permission(
 @router.get("/nas-mounts")
 def list_nas_mounts(
     env: str = Query(default=""),
+    prod: str = Query(default=""),
     caller: dict[str, Any] = Depends(command_caller),
     services: SimpleNamespace = Depends(get_services),
 ) -> list[dict[str, Any]]:
     """登録済みの NAS のマウントの一覧を返す。"""
-    target = _target(services, caller, env)
-    result: list[dict[str, Any]] = services.nas_mounts.list_mounts(target["environment_id"])
+    target = _app_target(services, caller, env, prod)
+    result: list[dict[str, Any]] = services.nas_mounts.list_mounts(target["environment_id"], target["production_id"])
     return result
 
 
 @router.post("/nas-mounts")
 def add_nas_mount(
     env: str = Query(default=""),
+    prod: str = Query(default=""),
     payload: dict[str, Any] = Body(default_factory=dict),
     caller: dict[str, Any] = Depends(command_caller),
     services: SimpleNamespace = Depends(get_services),
 ) -> dict[str, Any]:
-    """NAS のマウントの追加を受け付ける。環境を作り直して反映する。"""
-    target = _target(services, caller, env)
+    """NAS のマウントの追加を受け付ける。環境か本番環境を作り直して反映する。"""
+    target = _app_target(services, caller, env, prod)
     services.nas_mounts.add_mount(
         target["environment_id"],
         payload.get("nas_path"),
         payload.get("target_path"),
         payload.get("read_only", False),
+        production_id=target["production_id"],
     )
-    return {"accepted": True, "is_caller": target["is_caller"]}
+    return {"accepted": True, "is_caller": target["is_caller"] and target["production_id"] is None}
 
 
 @router.delete("/nas-mounts")
 def remove_nas_mount(
     env: str = Query(default=""),
+    prod: str = Query(default=""),
     target_path: str = Query(default=""),
     caller: dict[str, Any] = Depends(command_caller),
     services: SimpleNamespace = Depends(get_services),
 ) -> dict[str, Any]:
-    """NAS のマウントの解除を受け付ける。環境を作り直して反映する。"""
+    """NAS のマウントの解除を受け付ける。環境か本番環境を作り直して反映する。"""
+    target = _app_target(services, caller, env, prod)
+    services.nas_mounts.remove_mount(target["environment_id"], target_path, production_id=target["production_id"])
+    return {"accepted": True, "is_caller": target["is_caller"] and target["production_id"] is None}
+
+
+# ---- 本番環境 ----
+
+
+@router.post("/production")
+def create_production(
+    env: str = Query(default=""),
+    caller: dict[str, Any] = Depends(command_caller),
+    services: SimpleNamespace = Depends(get_services),
+) -> dict[str, Any]:
+    """対象の環境の本番環境の作成を受け付ける。"""
     target = _target(services, caller, env)
-    services.nas_mounts.remove_mount(target["environment_id"], target_path)
-    return {"accepted": True, "is_caller": target["is_caller"]}
+    result: dict[str, Any] = services.productions.create_production(caller["owner_id"], target["environment_id"])
+    return result
+
+
+@router.get("/production")
+def get_production(
+    env: str = Query(default=""),
+    caller: dict[str, Any] = Depends(command_caller),
+    services: SimpleNamespace = Depends(get_services),
+) -> dict[str, Any]:
+    """本番環境の詳細を返す。"""
+    target = _production_target(services, caller, env)
+    result: dict[str, Any] = services.productions.get_detail(caller["owner_id"], target["environment_id"])
+    return result
+
+
+@router.delete("/production")
+def delete_production(
+    env: str = Query(default=""),
+    caller: dict[str, Any] = Depends(command_caller),
+    services: SimpleNamespace = Depends(get_services),
+) -> dict[str, Any]:
+    """本番環境の削除を受け付ける（確認の名前は求めない。--yes はコマンドが確かめる）。"""
+    target = _production_target(services, caller, env)
+    services.productions.delete_production(caller["owner_id"], target["environment_id"], require_name=False)
+    return {"accepted": True}
+
+
+@router.post("/production/release")
+def release_production(
+    env: str = Query(default=""),
+    payload: dict[str, Any] = Body(default_factory=dict),
+    caller: dict[str, Any] = Depends(command_caller),
+    services: SimpleNamespace = Depends(get_services),
+) -> dict[str, Any]:
+    """リリースを受け付ける。"""
+    target = _production_target(services, caller, env)
+    result: dict[str, Any] = services.productions.release_production(
+        caller["owner_id"], target["environment_id"], payload.get("commit")
+    )
+    return result
+
+
+@router.post("/production/rollback")
+def rollback_production(
+    env: str = Query(default=""),
+    caller: dict[str, Any] = Depends(command_caller),
+    services: SimpleNamespace = Depends(get_services),
+) -> dict[str, Any]:
+    """前の版に戻すことを受け付ける。"""
+    target = _production_target(services, caller, env)
+    result: dict[str, Any] = services.productions.rollback_production(caller["owner_id"], target["environment_id"])
+    return result
+
+
+@router.post("/production/restart")
+def restart_production(
+    env: str = Query(default=""),
+    payload: dict[str, Any] = Body(default_factory=dict),
+    caller: dict[str, Any] = Depends(command_caller),
+    services: SimpleNamespace = Depends(get_services),
+) -> dict[str, Any]:
+    """再起動を受け付ける。"""
+    target = _production_target(services, caller, env)
+    result: dict[str, Any] = services.productions.restart_production(
+        caller["owner_id"], target["environment_id"], payload.get("service")
+    )
+    return result
+
+
+@router.post("/production/stop")
+def stop_production(
+    env: str = Query(default=""),
+    caller: dict[str, Any] = Depends(command_caller),
+    services: SimpleNamespace = Depends(get_services),
+) -> dict[str, Any]:
+    """本番環境の停止を受け付ける。"""
+    target = _production_target(services, caller, env)
+    result: dict[str, Any] = services.productions.stop_production(caller["owner_id"], target["environment_id"])
+    return result
+
+
+@router.post("/production/resume")
+def resume_production(
+    env: str = Query(default=""),
+    caller: dict[str, Any] = Depends(command_caller),
+    services: SimpleNamespace = Depends(get_services),
+) -> dict[str, Any]:
+    """本番環境の再開を受け付ける。"""
+    target = _production_target(services, caller, env)
+    result: dict[str, Any] = services.productions.resume_production(caller["owner_id"], target["environment_id"])
+    return result
+
+
+@router.get("/production/dotenv")
+def list_production_dotenv(
+    env: str = Query(default=""),
+    caller: dict[str, Any] = Depends(command_caller),
+    services: SimpleNamespace = Depends(get_services),
+) -> list[dict[str, Any]]:
+    """本番の .env の項目の一覧（秘密は伏せ字）を返す。"""
+    target = _production_target(services, caller, env)
+    result: list[dict[str, Any]] = services.productions.list_dotenv(caller["owner_id"], target["environment_id"])
+    return result
+
+
+@router.put("/production/dotenv/{name}")
+def set_production_dotenv(
+    name: str,
+    env: str = Query(default=""),
+    payload: dict[str, Any] = Body(default_factory=dict),
+    caller: dict[str, Any] = Depends(command_caller),
+    services: SimpleNamespace = Depends(get_services),
+) -> dict[str, Any]:
+    """本番の .env の項目の追加と変更を受け付ける。"""
+    target = _production_target(services, caller, env)
+    result: dict[str, Any] = services.productions.set_dotenv_item(
+        caller["owner_id"], target["environment_id"], name, payload.get("value"), payload.get("is_secret") is True
+    )
+    return result
+
+
+@router.delete("/production/dotenv/{name}")
+def delete_production_dotenv(
+    name: str,
+    env: str = Query(default=""),
+    caller: dict[str, Any] = Depends(command_caller),
+    services: SimpleNamespace = Depends(get_services),
+) -> dict[str, Any]:
+    """本番の .env の項目の削除を受け付ける。"""
+    target = _production_target(services, caller, env)
+    result: dict[str, Any] = services.productions.delete_dotenv_item(caller["owner_id"], target["environment_id"], name)
+    return result
+
+
+@router.put("/production/limits")
+def set_production_limits(
+    env: str = Query(default=""),
+    payload: dict[str, Any] = Body(default_factory=dict),
+    caller: dict[str, Any] = Depends(command_caller),
+    services: SimpleNamespace = Depends(get_services),
+) -> dict[str, Any]:
+    """本番環境の上限の変更を受け付ける。"""
+    target = _production_target(services, caller, env)
+    result: dict[str, Any] = services.productions.set_limits(
+        caller["owner_id"], target["environment_id"], payload.get("memory"), payload.get("cpus")
+    )
+    return result
+
+
+@router.put("/production/startup-wait")
+def set_production_startup_wait(
+    env: str = Query(default=""),
+    payload: dict[str, Any] = Body(default_factory=dict),
+    caller: dict[str, Any] = Depends(command_caller),
+    services: SimpleNamespace = Depends(get_services),
+) -> dict[str, Any]:
+    """起動を待つ時間を変える。"""
+    target = _production_target(services, caller, env)
+    result: dict[str, Any] = services.productions.set_startup_wait(
+        caller["owner_id"], target["environment_id"], payload.get("minutes")
+    )
+    return result
+
+
+@router.get("/production/relay-records")
+def list_relay_records(
+    env: str = Query(default=""),
+    caller: dict[str, Any] = Depends(command_caller),
+    services: SimpleNamespace = Depends(get_services),
+) -> list[dict[str, Any]]:
+    """中継の記録（直近 90 日、新しい順）を返す。"""
+    target = _production_target(services, caller, env)
+    result: list[dict[str, Any]] = services.productions.list_relay_records(caller["owner_id"], target["environment_id"])
+    return result
 
 
 # ---- 接続設定とパスワード ----
@@ -437,4 +661,19 @@ def reset_password(
     """利用者のパスワードを再設定する。"""
     user_id = _admin_target_user(services, caller, username)
     result: dict[str, Any] = services.users.reset_password(user_id, payload.get("password"))
+    return result
+
+
+@router.post("/users/{username}/environments/{environment_name}/transfer")
+def transfer_owner(
+    username: str,
+    environment_name: str,
+    payload: dict[str, Any] = Body(default_factory=dict),
+    caller: dict[str, Any] = Depends(command_caller),
+    services: SimpleNamespace = Depends(get_services),
+) -> dict[str, Any]:
+    """持ち主が管理者のときだけ、利用者の環境の持ち主を変える。"""
+    result: dict[str, Any] = services.settings_command.transfer_owner(
+        caller, username, environment_name, payload.get("new_owner")
+    )
     return result

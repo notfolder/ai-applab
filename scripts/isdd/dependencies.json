@@ -1,10 +1,11 @@
 {
   "_comment": "詳細設計書 第 7 章「依存の規則」（7-4）の書き写し。isdd-setup が雛形を作り、以後は手で保つ（再実行でも上書きしない）。from: 規則を当てるディレクトリ / deny: 依存してはいけない先（プロジェクト内のパス、または外部モジュール名）/ allow: 依存してよいプロジェクト内のディレクトリ（書くと from 自身と allow 以外は違反）/ reason: 理由",
   "rules": [
-    {"from": "src/applab", "deny": ["docker", "httpx", "requests", "subprocess"], "reason": "外部連携先は連携ライブラリを通して呼ぶ"},
+    {"from": "src/applab", "deny": ["docker", "httpx", "requests", "subprocess", "smtplib"], "reason": "外部連携先は連携ライブラリを通して呼ぶ"},
     {"from": "src/applab/services", "deny": ["src/applab/api"], "reason": "業務の処理は API の入口に依存しない"},
     {"from": "external/docker/src", "deny": ["src"], "reason": "連携ライブラリに業務ロジックを入れない"},
     {"from": "external/claudecodeui/src", "deny": ["src"], "reason": "連携ライブラリに業務ロジックを入れない"},
+    {"from": "external/mail/src", "deny": ["src"], "reason": "連携ライブラリに業務ロジックを入れない"},
     {"from": "external/nas/src", "deny": ["src"], "reason": "連携ライブラリに業務ロジックを入れない"},
     {"from": "external/skill-set-repository/src", "deny": ["src"], "reason": "連携ライブラリに業務ロジックを入れない"},
     {"from": "environment/tools", "deny": ["src", "external"], "reason": "環境の中のコマンドは、環境のイメージに単体で入れる"}

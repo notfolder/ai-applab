@@ -301,6 +301,7 @@ onMounted(() => void load())
               autocomplete="off"
               data-testid="settings-git-user-email"
             />
+            <div class="muted" data-testid="settings-email-notice">通知のメールの宛先にもなります</div>
             <div v-if="fieldError('git_user_email')" class="field-error" data-testid="settings-error-git_user_email">
               {{ fieldError('git_user_email') }}
             </div>

@@ -5,12 +5,18 @@ from sqlalchemy import inspect
 from sqlalchemy.exc import IntegrityError
 
 from applab.database import create_session_factory, engine_of, session_scope
+from datetime import datetime
+
 from applab.models import (
     AppViewer,
     ConnectionSettings,
     Environment,
     NasMount,
+    ProductionDotenvItem,
+    ProductionEnvironment,
     PublishedApp,
+    RelayRecord,
+    ReleasedVersion,
     SharePermission,
     User,
 )
@@ -54,11 +60,15 @@ def env(sessions, owner):
     return add(sessions, environment(owner))[0][0]
 
 
-def test_空のDBに7つのテーブルが作られる(sessions):
+def test_空のDBに11のテーブルが作られる(sessions):
     assert set(inspect(engine_of(sessions)).get_table_names()) == {
         "users",
         "connection_settings",
         "environments",
+        "production_environments",
+        "released_versions",
+        "production_dotenv_items",
+        "relay_records",
         "published_apps",
         "app_viewers",
         "share_permissions",
@@ -309,3 +319,155 @@ def test_NASのマウントの必須の項目は空にできない(sessions, env
 def test_NASのマウントは登録済みの環境にだけ付けられる(sessions):
     with pytest.raises(IntegrityError):
         add(sessions, NasMount(environment_id=999, nas_path="a", target_path="/mnt/nas/a", read_only=False))
+
+
+def production(environment_id, subnet=0, **values):
+    values = {"state": "creating", "memory_gb": 2, "cpus": 1, **values}
+    return ProductionEnvironment(environment_id=environment_id, subnet_index=subnet, **values)
+
+
+@pytest.fixture
+def prod(sessions, env):
+    return add(sessions, production(env))[0][0]
+
+
+COMMIT_A = "a" * 40
+COMMIT_B = "0123456789abcdef0123456789abcdef01234567"
+
+
+def test_本番環境の既定値(sessions, prod):
+    with session_scope(sessions) as db:
+        row = db.get(ProductionEnvironment, prod)
+        assert row.monitoring_state == "unmonitored"
+        assert row.consecutive_failures == 0
+        assert row.down_notified is False
+        assert row.startup_wait_minutes == 2
+        assert (row.warning_nas, row.warning_docker, row.warning_mail) == (False, False, False)
+        assert row.busy_operation is None and row.previous_dotenv is None
+
+
+def test_本番環境は環境1つにつき1つまで(sessions, env, prod):
+    with pytest.raises(IntegrityError):
+        add(sessions, production(env, subnet=1))
+
+
+def test_本番環境の区画は重複できない(sessions, owner, prod):
+    second = add(sessions, environment(owner, name="second", port=21001, subnet=1, token="token-2"))[0][0]
+    with pytest.raises(IntegrityError):
+        add(sessions, production(second, subnet=0))
+    add(sessions, production(second, subnet=1))
+
+
+def test_本番環境は登録済みの環境にだけ作れる(sessions):
+    with pytest.raises(IntegrityError):
+        add(sessions, production(999))
+
+
+@pytest.mark.parametrize(
+    "state", ["creating", "running", "releasing", "rolling_back", "changing", "stopped", "startup_failed", "error"]
+)
+def test_本番環境の状態は8つの値(sessions, env, state):
+    add(sessions, production(env, state=state))
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"state": "deleting"},
+        {"monitoring_state": "unknown"},
+        {"consecutive_failures": -1},
+        {"memory_gb": 0},
+        {"cpus": 0},
+        {"startup_wait_minutes": 0},
+        {"startup_wait_minutes": 31},
+    ],
+)
+def test_本番環境の値の範囲(sessions, env, values):
+    with pytest.raises(IntegrityError):
+        add(sessions, production(env, **values))
+
+
+def test_起動を待つ時間の境界は通る(sessions, owner, env):
+    add(sessions, production(env, startup_wait_minutes=30))
+    second = add(sessions, environment(owner, name="second", port=21001, subnet=1, token="token-2"))[0][0]
+    add(sessions, production(second, subnet=1, startup_wait_minutes=1))
+
+
+def version(production_id, kind="current", commit=COMMIT_A):
+    return ReleasedVersion(production_id=production_id, kind=kind, commit=commit, released_at=datetime(2026, 11, 30))
+
+
+def test_リリースした版は区分ごとに1つ(sessions, prod):
+    add(sessions, version(prod), version(prod, "previous", COMMIT_B))
+    with pytest.raises(IntegrityError):
+        add(sessions, version(prod, "current", COMMIT_B))
+
+
+@pytest.mark.parametrize("values", [{"kind": "older"}, {"commit": "a" * 39}, {"commit": "A" * 40}, {"commit": "g" * 40}])
+def test_リリースした版の区分とコミットの形(sessions, prod, values):
+    with pytest.raises(IntegrityError):
+        add(sessions, version(prod, **values))
+
+
+def test_本番のenvの項目の名前は本番環境の中で1つ(sessions, owner, prod):
+    add(sessions, ProductionDotenvItem(production_id=prod, name="DB_PASSWORD", value="x", is_secret=True))
+    with pytest.raises(IntegrityError):
+        add(sessions, ProductionDotenvItem(production_id=prod, name="DB_PASSWORD", value="y", is_secret=False))
+
+
+def test_中継の記録の操作の種類とコマンドの長さ(sessions, prod):
+    now = datetime(2026, 11, 30)
+    add(sessions, RelayRecord(production_id=prod, recorded_at=now, operation="exec", command="ls", refused=False))
+    with pytest.raises(IntegrityError):
+        add(sessions, RelayRecord(production_id=prod, recorded_at=now, operation="", refused=False))
+    # exec の作成の本文に Cmd が無ければ、空の文字列で記録する
+    add(sessions, RelayRecord(production_id=prod, recorded_at=now, operation="exec", command="", refused=False))
+    with pytest.raises(IntegrityError):
+        add(sessions, RelayRecord(production_id=prod, recorded_at=now, operation="exec", command="c" * 4001, refused=False))
+
+
+def test_公開アプリは本番環境にも登録でき_環境と同じ名前でもよい(sessions, env, prod):
+    add(sessions, app(env), PublishedApp(production_id=prod, name="web-app", internal_port=3000, public_port=20001))
+
+
+def test_本番環境の公開アプリの名前と中のポートは本番環境の中で重複できない(sessions, prod):
+    add(sessions, PublishedApp(production_id=prod, name="web-app", internal_port=3000, public_port=20001))
+    with pytest.raises(IntegrityError):
+        add(sessions, PublishedApp(production_id=prod, name="web-app", internal_port=3001, public_port=20002))
+    with pytest.raises(IntegrityError):
+        add(sessions, PublishedApp(production_id=prod, name="other", internal_port=3000, public_port=20002))
+
+
+def test_公開アプリは環境と本番環境のどちらか一方に属する(sessions, env, prod):
+    with pytest.raises(IntegrityError):
+        add(sessions, PublishedApp(environment_id=env, production_id=prod, name="both", internal_port=3000, public_port=20001))
+    with pytest.raises(IntegrityError):
+        add(sessions, PublishedApp(name="none", internal_port=3000, public_port=20001))
+
+
+def test_NASのマウントは環境と本番環境のどちらか一方に属する(sessions, env, prod):
+    add(sessions, NasMount(production_id=prod, nas_path="a", target_path="/mnt/nas/a", read_only=False))
+    add(sessions, NasMount(environment_id=env, nas_path="a", target_path="/mnt/nas/a", read_only=False))
+    with pytest.raises(IntegrityError):
+        add(sessions, NasMount(production_id=prod, nas_path="b", target_path="/mnt/nas/a", read_only=True))
+    with pytest.raises(IntegrityError):
+        add(sessions, NasMount(environment_id=env, production_id=prod, nas_path="c", target_path="/mnt/nas/c", read_only=True))
+    with pytest.raises(IntegrityError):
+        add(sessions, NasMount(nas_path="d", target_path="/mnt/nas/d", read_only=True))
+
+
+def test_本番環境を消すと版と項目と記録と公開アプリとNASのマウントも消える(sessions, env, prod):
+    add(
+        sessions,
+        version(prod),
+        ProductionDotenvItem(production_id=prod, name="A", value="1", is_secret=False),
+        RelayRecord(production_id=prod, recorded_at=datetime(2026, 11, 30), operation="logs", refused=False),
+        PublishedApp(production_id=prod, name="web-app", internal_port=3000, public_port=20001),
+        NasMount(production_id=prod, nas_path="a", target_path="/mnt/nas/a", read_only=False),
+    )
+    with session_scope(sessions) as db:
+        db.delete(db.get(ProductionEnvironment, prod))
+    with session_scope(sessions) as db:
+        for model in (ReleasedVersion, ProductionDotenvItem, RelayRecord, PublishedApp, NasMount):
+            assert db.query(model).count() == 0
+        assert db.get(Environment, env) is not None

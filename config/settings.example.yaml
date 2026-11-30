@@ -19,7 +19,13 @@ max_environments_per_user: 3
 # 環境 1 つのメモリと CPU の上限
 environment_memory: 4g
 environment_cpus: 2
-# 環境 1 つの公開アプリの数
+# 環境 1 つの公開アプリの数（本番環境 1 つの公開アプリの数にも使う）
 max_published_apps_per_environment: 5
 # 権限の扱いの既定（auto は自動モード）
 default_permission_mode: auto
+# 本番環境 1 つのメモリ（GB の整数）と CPU（個数の整数）の上限の既定値
+production_memory_default: 2
+production_cpus_default: 1
+# 持ち主が変えられる本番環境の上限の最大値
+production_memory_max: 4
+production_cpus_max: 2

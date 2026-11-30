@@ -17,6 +17,8 @@ CURRENT_PASSWORD = "APPLAB_CURRENT_PASSWORD"
 NEW_PASSWORD = "APPLAB_NEW_PASSWORD"
 TEMP_PASSWORD = "APPLAB_TEMP_PASSWORD"
 SECRET_NAMES = (AI_KEY, GIT_TOKEN, CURRENT_PASSWORD, NEW_PASSWORD, TEMP_PASSWORD)
+# 本番の秘密は APPLAB_PROD_<項目の名前>（例: 本番の項目 DB_PASSWORD は APPLAB_PROD_DB_PASSWORD）
+PRODUCTION_PREFIX = "APPLAB_PROD_"
 
 NOT_IN_REPOSITORY = "Git リポジトリの中で実行してください"
 NO_DOTENV = ".env がありません"
@@ -98,3 +100,27 @@ def read_dotenv_secrets(names: Sequence[str], cwd: Optional[str] = None) -> dict
         if not values.get(name):
             raise RuntimeError(MISSING_VARIABLE.format(name=name))
     return {name: values[name] for name in names}
+
+
+def production_secret_name(item_name: str) -> str:
+    """本番の ``.env`` の項目の名前から、秘密を書く ``.env`` の変数の名前を作る。"""
+    return PRODUCTION_PREFIX + item_name
+
+
+def read_production_secret(item_name: str, cwd: Optional[str] = None) -> str:
+    """本番の秘密を、Git リポジトリの最上位の ``.env`` の ``APPLAB_PROD_<項目の名前>`` から読む。
+
+    確かめの順とエラーは ``read_dotenv_secrets`` と同じ。項目の名前の形式は基盤が確かめる。
+
+    Args:
+        item_name: 本番の ``.env`` の項目の名前。
+        cwd: コマンドを実行したフォルダ。省けば今のフォルダ。
+
+    Returns:
+        秘密の値。
+
+    Raises:
+        RuntimeError: 読めないとき。
+    """
+    name = production_secret_name(item_name)
+    return read_dotenv_secrets([name], cwd)[name]

@@ -3,12 +3,14 @@
 import re
 from typing import Any, Optional
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from applab.database import session_scope
 from applab.errors import invalid
-from applab.models import ConnectionSettings
+from applab.models import ConnectionSettings, Environment, ProductionEnvironment
 
+KEEP_ADDRESS = "本番環境があるあいだは、メールアドレスを消せません"
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 HOST_PATTERN = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:\d{1,5})?$")
 
@@ -39,6 +41,29 @@ class ConnectionSettingsService:
         if len(value) <= 4:
             return "****"
         return "****" + value[-4:]
+
+    @staticmethod
+    def keep_notification_address(db: Session, user_id: int, new_address: Optional[str]) -> None:
+        """本人の環境に本番環境があるあいだは、通知の宛先のメールアドレスを空にさせない。
+
+        Args:
+            db: セッション。
+            user_id: 利用者の番号。
+            new_address: 保存しようとしているメールアドレス（Git の種類を空にするときは空）。
+
+        Raises:
+            DomainError: 本番環境があり、メールアドレスが空になるとき。
+        """
+        if new_address:
+            return
+        owns_production = db.scalar(
+            select(ProductionEnvironment.id)
+            .join(Environment, Environment.id == ProductionEnvironment.environment_id)
+            .where(Environment.owner_id == user_id)
+            .limit(1)
+        )
+        if owns_production is not None:
+            raise invalid(KEEP_ADDRESS, "git_user_email")
 
     def _view(self, row: Optional[ConnectionSettings]) -> dict[str, Any]:
         return {
@@ -109,6 +134,7 @@ class ConnectionSettingsService:
                 if not EMAIL_PATTERN.match(git_user_email):
                     raise invalid("メールアドレスの形式が正しくありません", "git_user_email")
 
+            self.keep_notification_address(db, user_id, git_user_email)
             if row is None:
                 row = ConnectionSettings(user_id=user_id)
                 db.add(row)

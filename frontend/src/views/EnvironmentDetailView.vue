@@ -1,11 +1,14 @@
 <script setup lang="ts">
-// 環境の詳細画面。警告、公開アプリ、SMB 共有、NAS のマウント（表示だけ）。
+// 環境の詳細画面。警告、公開アプリ、SMB 共有、NAS のマウント（追加と解除）、本番環境の欄。
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import {
   addAppViewer,
+  addEnvironmentNasMount,
+  createProduction,
   getEnvironment,
+  removeEnvironmentNasMount,
   registerApp,
   removeAppViewer,
   removeSharePermission,
@@ -50,7 +53,8 @@ async function reload(): Promise<void> {
     detailError.value = shownError(error).message
     return
   }
-  if (!unmounted && (environment.value.state === 'creating' || environment.value.busy)) {
+  const production = environment.value.production
+  if (!unmounted && (environment.value.state === 'creating' || environment.value.busy || production?.busy)) {
     timer = window.setTimeout(() => void reload(), RELOAD_INTERVAL)
   }
 }
@@ -164,6 +168,93 @@ async function onRemovePermission(username: string): Promise<void> {
 
 function permissionLabel(permission: string): string {
   return permission === 'write' ? '読み書き' : '読み取りだけ'
+}
+
+// ---- NAS のマウント ----
+
+const RECREATE_NOTICE = '環境を作り直します。会話が中断します'
+const nasPath = ref('')
+const nasTarget = ref('')
+const nasReadOnly = ref(false)
+const nasError = ref('')
+const nasDialog = ref(false)
+let nasAction: (() => Promise<void>) | null = null
+
+/** 環境を作り直すことの確認を出し、「作り直す」が押されたら頼む。 */
+function confirmRecreate(action: () => Promise<void>): void {
+  nasError.value = ''
+  nasAction = action
+  nasDialog.value = true
+}
+
+async function runNasAction(): Promise<void> {
+  nasDialog.value = false
+  const action = nasAction
+  nasAction = null
+  if (!action) {
+    return
+  }
+  try {
+    await action()
+  } catch (error) {
+    nasError.value = shownError(error).message
+  }
+  await reload()
+}
+
+function onAddNasMount(): void {
+  confirmRecreate(async () => {
+    await addEnvironmentNasMount(environmentId, {
+      nas_path: nasPath.value.trim(),
+      target_path: '/mnt/nas/' + nasTarget.value.trim(),
+      read_only: nasReadOnly.value,
+    })
+    nasPath.value = ''
+    nasTarget.value = ''
+    nasReadOnly.value = false
+  })
+}
+
+function onRemoveNasMount(targetPath: string): void {
+  confirmRecreate(() => removeEnvironmentNasMount(environmentId, targetPath))
+}
+
+// ---- 本番環境 ----
+
+const PRODUCTION_STATE_LABELS: Record<string, string> = {
+  creating: '作成中',
+  running: '稼働中',
+  releasing: 'リリース中',
+  rolling_back: '前の版に戻し中',
+  changing: '変更中',
+  stopped: '停止中',
+  startup_failed: '起動しませんでした',
+  error: 'エラー',
+}
+const MONITORING_LABELS: Record<string, string> = {
+  up: '動いている',
+  down: '止まっている',
+  unmonitored: '監視していない',
+}
+const productionError = ref('')
+
+function productionLabel(): string {
+  const production = environment.value?.production
+  if (!production) {
+    return ''
+  }
+  const state = PRODUCTION_STATE_LABELS[production.state] ?? production.state
+  return `${state}・${MONITORING_LABELS[production.monitoring_state] ?? production.monitoring_state}`
+}
+
+async function onCreateProduction(): Promise<void> {
+  productionError.value = ''
+  try {
+    await createProduction(environmentId)
+  } catch (error) {
+    productionError.value = shownError(error).message
+  }
+  await reload()
 }
 
 onMounted(() => void reload())
@@ -360,7 +451,7 @@ onBeforeUnmount(() => {
         </v-card-text>
       </v-card>
 
-      <!-- NAS のマウント（表示だけ） -->
+      <!-- NAS のマウント -->
       <v-card class="section" variant="outlined">
         <v-card-title>NAS のマウント</v-card-title>
         <v-card-text>
@@ -370,9 +461,62 @@ onBeforeUnmount(() => {
             <span>-&gt;</span>
             <code>{{ mount.target_path }}</code>
             <span>{{ mount.read_only ? '読み取りだけ' : '読み書き' }}</span>
+            <v-btn size="small" variant="outlined" data-testid="nas-remove" @click="onRemoveNasMount(mount.target_path)">
+              外す
+            </v-btn>
           </div>
+          <form class="inline-form nas-add" @submit.prevent="onAddNasMount">
+            <label class="inline-label" for="nas-path">NAS 側のフォルダ</label>
+            <input id="nas-path" v-model="nasPath" class="text-input" type="text" autocomplete="off" data-testid="nas-path-input" />
+            <label class="inline-label" for="nas-target">マウント先 /mnt/nas/</label>
+            <input
+              id="nas-target"
+              v-model="nasTarget"
+              class="text-input"
+              type="text"
+              autocomplete="off"
+              data-testid="nas-target-input"
+            />
+            <label class="choice">
+              <input v-model="nasReadOnly" type="checkbox" data-testid="nas-read-only" />
+              <span>読み取りだけ</span>
+            </label>
+            <v-btn type="submit" size="small" variant="outlined" data-testid="nas-add">足す</v-btn>
+          </form>
+          <div v-if="nasError" class="field-error" data-testid="nas-error">{{ nasError }}</div>
         </v-card-text>
       </v-card>
+
+      <!-- 本番環境 -->
+      <v-card class="section" variant="outlined">
+        <v-card-title>本番環境</v-card-title>
+        <v-card-text>
+          <div v-if="!environment.production" class="inline-form">
+            <span data-testid="production-none">本番環境はありません</span>
+            <v-btn size="small" color="primary" data-testid="production-create" @click="onCreateProduction">
+              本番環境を作る
+            </v-btn>
+          </div>
+          <div v-else class="inline-form">
+            <span data-testid="production-state">{{ productionLabel() }}</span>
+            <v-btn size="small" variant="outlined" :to="`/environments/${environment.id}/production`" data-testid="production-link">
+              本番環境の詳細
+            </v-btn>
+          </div>
+          <div v-if="productionError" class="field-error" data-testid="production-error">{{ productionError }}</div>
+        </v-card-text>
+      </v-card>
+
+      <v-dialog v-model="nasDialog" max-width="480">
+        <v-card data-testid="nas-dialog">
+          <v-card-text>{{ RECREATE_NOTICE }}</v-card-text>
+          <v-card-actions>
+            <v-spacer />
+            <v-btn variant="text" data-testid="nas-cancel" @click="nasDialog = false">やめる</v-btn>
+            <v-btn color="primary" variant="flat" data-testid="nas-confirm" @click="runNasAction">作り直す</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
     </template>
 
     <v-btn variant="text" to="/environments">一覧へ戻る</v-btn>
@@ -421,6 +565,12 @@ onBeforeUnmount(() => {
 
 .share-user {
   min-width: 180px;
+}
+
+.nas-add {
+  border-top: 1px solid #ddd;
+  margin-top: 12px;
+  padding-top: 12px;
 }
 
 .share-add {

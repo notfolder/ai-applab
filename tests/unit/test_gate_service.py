@@ -255,3 +255,58 @@ def test_入るページも判定を通らなければその状態で断りclaud
         gate.prepare_enter_page(port, cookie_of(platform, owner))
     assert (stopped.value.status, stopped.value.message) == (503, "環境は現在動いていません")
     assert platform.ui.names().count("login") == logins
+
+
+def add_production(platform, environment_id, state="running"):
+    from applab.database import session_scope
+    from applab.models import ProductionEnvironment
+
+    with session_scope(platform.services.sessions) as db:
+        production = ProductionEnvironment(environment_id=environment_id, state=state, memory_gb=2, cpus=1, subnet_index=0)
+        db.add(production)
+        db.flush()
+        return production.id
+
+
+def set_production_state(platform, production_id, state):
+    from applab.database import session_scope
+    from applab.models import ProductionEnvironment
+
+    with session_scope(platform.services.sessions) as db:
+        db.get(ProductionEnvironment, production_id).state = state
+
+
+@pytest.mark.parametrize(
+    "state,allowed",
+    [
+        ("running", True),
+        ("releasing", True),
+        ("rolling_back", True),
+        ("changing", True),
+        ("startup_failed", True),
+        ("stopped", False),
+        ("creating", False),
+        ("error", False),
+    ],
+)
+def test_本番環境の公開アプリは本番環境のコンテナへ送り状態で判定する(platform, owner, env, state, allowed):
+    production_id = add_production(platform, env)
+    app = platform.services.published_apps.register(env, "web-app", 3000, production_id=production_id)
+    set_production_state(platform, production_id, state)
+    platform.set_row(env, state="stopped")
+    decision = platform.services.gate.decide_app_access(app["public_port"], cookie_of(platform, owner))
+    if allowed:
+        assert decision.status == 200
+        assert decision.headers[UPSTREAM] == f"applab-prod-{production_id}:3000"
+        assert IDENTITY in decision.headers
+    else:
+        assert (decision.status, decision.message) == (503, "アプリは現在動いていません")
+
+
+def test_本番環境の公開アプリの開ける人の判定は既存のとおり(platform, owner, guest, env):
+    production_id = add_production(platform, env)
+    app = platform.services.published_apps.register(env, "web-app", 3000, production_id=production_id)
+    decision = platform.services.gate.decide_app_access(app["public_port"], cookie_of(platform, guest))
+    assert (decision.status, decision.message) == (403, "このアプリを開く権限がありません")
+    platform.services.published_apps.add_viewer(app["id"], "jiro")
+    assert platform.services.gate.decide_app_access(app["public_port"], cookie_of(platform, guest)).status == 200

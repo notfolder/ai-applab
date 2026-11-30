@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from applab.database import session_scope
 from applab.errors import DomainError, forbidden, invalid, unauthenticated
-from applab.models import ConnectionSettings, Environment, PublishedApp, User
+from applab.models import ConnectionSettings, Environment, ProductionEnvironment, PublishedApp, User
 from applab.services.connection_settings import ConnectionSettingsService
 from applab.services.environments import EnvironmentService
 from applab.services.nas_mounts import NasMountService
@@ -27,6 +27,7 @@ WRONG_TOKEN = "環境の合言葉が違います"
 NO_ENVIRONMENT = "その環境はありません"
 NO_APP = "その公開アプリはありません"
 NO_USER = "その利用者は登録されていません"
+NO_PRODUCTION = "本番環境はありません"
 ADMIN_ONLY = "この操作は管理者だけができます"
 AI_KEY_REQUIRED = "キーは 1〜500 文字で入力してください"
 GIT_TOKEN_REQUIRED = "アクセストークンは 1〜500 文字で入力してください"
@@ -52,6 +53,9 @@ class SettingsCommandService:
         nas_mounts: NasMountService,
         users: UserService,
         connection_settings: ConnectionSettingsService,
+        productions: Any = None,
+        owner_transfer: Any = None,
+        relay_records: Any = None,
     ) -> None:
         """使う業務の処理の一式を受け取る。
 
@@ -65,6 +69,9 @@ class SettingsCommandService:
             nas_mounts: NAS のマウントの処理。
             users: 利用者の処理。
             connection_settings: 接続設定の処理。
+            productions: 本番環境の状態と操作。
+            owner_transfer: 持ち主の変更。
+            relay_records: 中継の記録。
         """
         self._sessions = sessions
         self.environments = environments
@@ -75,6 +82,9 @@ class SettingsCommandService:
         self.nas_mounts = nas_mounts
         self.users = users
         self.connection_settings = connection_settings
+        self.productions = productions
+        self.owner_transfer = owner_transfer
+        self.relay_records = relay_records
 
     # ---- 持ち主と対象の割り出し ----
 
@@ -136,19 +146,42 @@ class SettingsCommandService:
             "is_caller": int(environment_id) == caller["environment_id"],
         }
 
-    def find_app_id(self, environment_id: int, app_name: Any) -> int:
-        """対象の環境の中から、名前で公開アプリを探す。
+    def resolve_target_production(self, caller: dict[str, Any], name: Optional[str]) -> dict[str, Any]:
+        """対象の環境を選んだあと、その本番環境を返す。
+
+        Args:
+            caller: ``resolve_command_caller`` の結果。
+            name: 環境の名前。空なら呼び出した環境。
+
+        Returns:
+            ``resolve_target_environment`` の結果に ``production_id`` を足した辞書。
+
+        Raises:
+            DomainError: 環境が無いとき、その環境に本番環境が無いとき（404「本番環境はありません」）。
+        """
+        target = self.resolve_target_environment(caller, name)
+        with session_scope(self._sessions) as db:
+            production_id = db.scalar(
+                select(ProductionEnvironment.id).where(ProductionEnvironment.environment_id == target["environment_id"])
+            )
+        if production_id is None:
+            raise DomainError("not_found", NO_PRODUCTION, None, 404)
+        return {**target, "production_id": int(production_id)}
+
+    def find_app_id(self, environment_id: int, app_name: Any, production_id: Optional[int] = None) -> int:
+        """対象の環境か本番環境の中から、名前で公開アプリを探す。
 
         Raises:
             DomainError: その名前の公開アプリが無いとき（400）。
         """
+        owner_condition = (
+            PublishedApp.production_id == production_id
+            if production_id is not None
+            else PublishedApp.environment_id == environment_id
+        )
         with session_scope(self._sessions) as db:
             app_id = (
-                db.scalar(
-                    select(PublishedApp.id).where(
-                        PublishedApp.environment_id == environment_id, PublishedApp.name == app_name
-                    )
-                )
+                db.scalar(select(PublishedApp.id).where(owner_condition, PublishedApp.name == app_name))
                 if isinstance(app_name, str)
                 else None
             )
@@ -275,3 +308,19 @@ class SettingsCommandService:
         self.environments.delete_environment(
             caller["owner_id"], target["environment_id"], target["name"], reply_wait=bool(target["is_caller"])
         )
+
+    # ---- 持ち主の変更 ----
+
+    def transfer_owner(
+        self, caller: dict[str, Any], current_owner: Any, environment_name: Any, new_owner: Any
+    ) -> dict[str, Any]:
+        """持ち主が管理者のときだけ、今の持ち主のユーザー名と環境の名前で指した環境の持ち主を変える。
+
+        Raises:
+            DomainError: 持ち主が管理者でないとき（403）。ほかは持ち主の変更の断りのとおり。
+        """
+        self.require_admin_owner(caller)
+        result: dict[str, Any] = self.owner_transfer.transfer_by_names(
+            caller["owner_username"], current_owner, environment_name, new_owner
+        )
+        return result

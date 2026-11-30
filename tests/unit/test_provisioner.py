@@ -137,6 +137,7 @@ def test_環境変数で基盤のURLと合言葉を渡す(platform, owner):
     assert environment["APPLAB_INTERNAL_URL"] == "http://applab:8000"
     assert environment["APPLAB_ENV_TOKEN"] == platform.row(environment_id)["internal_token"]
     assert environment["APPLAB_PUBLIC_URL"] == "http://applab.test:8080"
+    assert environment["APPLAB_RELAY_URL"] == "tcp://applab:2375"
     subnet_index = platform.row(environment_id)["subnet_index"]
     assert environment["APPLAB_ENV_SUBNET"] == platform.settings.subnet_for(subnet_index)
 

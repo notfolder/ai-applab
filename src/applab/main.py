@@ -1,5 +1,6 @@
 """基盤の入口。API と画面の配信を組み立て、起動時の初期化と整合を呼ぶ。"""
 
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -19,6 +20,8 @@ from applab.api import (
     environments,
     gate,
     internal,
+    nas_mounts,
+    production,
     published_apps,
     share_permissions,
     signing_keys,
@@ -28,12 +31,22 @@ from applab.api.dependencies import register_error_handlers
 from applab.config import ENVIRONMENT_UID, Settings
 from applab.database import create_session_factory
 from applab.security import IdentitySigner, PasswordHasher, SessionManager
+from applab.services.app_probe import AppProbe
 from applab.services.connection_settings import ConnectionSettingsService
 from applab.services.environments import EnvironmentService
 from applab.services.gate import GateService
+from applab.services.monitoring import ProductionMonitor
 from applab.services.nas_mounts import NasMountService
+from applab.services.notifications import NotificationService
+from applab.services.owner_transfer import OwnerTransferService
+from applab.services.production import ProductionService
+from applab.services.production_dotenv import ProductionDotenvService
+from applab.services.production_provisioner import ProductionProvisioner
 from applab.services.provisioner import EnvironmentProvisioner
 from applab.services.published_apps import PublishedAppService
+from applab.services.relay import RelayPolicy, RelayServer
+from applab.services.relay_records import RelayRecordStore
+from applab.services.releases import ReleaseManager
 from applab.services.settings_command import SettingsCommandService
 from applab.services.shares import ShareService
 from applab.services.skill_sets import SkillSetService
@@ -55,7 +68,8 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
 
     Args:
         settings: 基盤の設定。
-        **overrides: 差し替える部品（``docker``、``git``、``nas``、``claudecodeui``、``spawn``、``sleep``）。
+        **overrides: 差し替える部品（``docker``、``git``、``nas``、``claudecodeui``、``spawn``、``sleep``、
+            ``clock``、``mail``、``probe``、``retry_wait``、``open_socket``、``relay_port``、``monitor_interval``）。
             テストで渡す。
 
     Returns:
@@ -88,10 +102,35 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
     if "spawn" in overrides:
         environment_options["spawn"] = overrides["spawn"]
     environment_service = EnvironmentService(sessions, settings, provisioner, skill_sets, **environment_options)
-    users = UserService(sessions, hasher, shares, environment_service)
+
+    notifier_options = {"retry_wait": overrides["retry_wait"]} if "retry_wait" in overrides else {}
+    notifier = NotificationService(sessions, settings, mail_client=overrides.get("mail"), **notifier_options)
+    probe = overrides.get("probe") or AppProbe()
+    relay_records = RelayRecordStore(sessions)
+    production_provisioner = ProductionProvisioner(sessions, settings, docker, nas, **timing)
+    productions = ProductionService(
+        sessions,
+        settings,
+        production_provisioner,
+        ReleaseManager(settings, docker),
+        ProductionDotenvService(sessions, settings),
+        probe,
+        notifier,
+        relay_records,
+        **environment_options,
+    )
+    relay_options = {key: overrides[key] for key in ("open_socket",) if key in overrides}
+    if "relay_port" in overrides:
+        relay_options["port"] = overrides["relay_port"]
+    relay = RelayServer(sessions, RelayPolicy(), relay_records, production_provisioner.relay_socket, **relay_options)
+    monitor_options = {"interval": overrides["monitor_interval"]} if "monitor_interval" in overrides else {}
+    monitor = ProductionMonitor(sessions, settings, probe, notifier, relay_records, **monitor_options)
+
+    users = UserService(sessions, hasher, shares, environment_service, productions=productions)
     connection_settings = ConnectionSettingsService(sessions)
     published_apps = PublishedAppService(sessions, settings)
-    nas_mounts = NasMountService(sessions, settings, environment_service)
+    nas_mounts = NasMountService(sessions, settings, environment_service, productions)
+    owner_transfer = OwnerTransferService(sessions, settings, environment_service, shares, notifier)
     return SimpleNamespace(
         settings=settings,
         sessions=sessions,
@@ -106,6 +145,14 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
         connection_settings=connection_settings,
         published_apps=published_apps,
         nas_mounts=nas_mounts,
+        notifier=notifier,
+        probe=probe,
+        relay_records=relay_records,
+        production_provisioner=production_provisioner,
+        productions=productions,
+        relay=relay,
+        monitor=monitor,
+        owner_transfer=owner_transfer,
         gate=GateService(sessions, settings, session_manager, signer, claudecodeui),
         settings_command=SettingsCommandService(
             sessions,
@@ -117,6 +164,9 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
             nas_mounts,
             users,
             connection_settings,
+            productions=productions,
+            owner_transfer=owner_transfer,
+            relay_records=relay_records,
         ),
     )
 
@@ -124,7 +174,7 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
 def initialize(services: SimpleNamespace) -> None:
     """起動時の初期化と整合を行う。
 
-    利用者が 1 人も居なければ最初の管理者を作り、環境の状態と Docker の資源を合わせ、
+    利用者が 1 人も居なければ最初の管理者を作り、環境と本番環境の状態と Docker の資源を合わせ、
     SMB サーバーの利用者を確かめる。DB と署名の鍵のファイルは、一式を組み立てるときに作ってある。
     """
     settings: Settings = services.settings
@@ -134,9 +184,30 @@ def initialize(services: SimpleNamespace) -> None:
     except Exception as error:
         logger.error("起動時の整合に失敗しました: %s", type(error).__name__)
     try:
+        services.productions.reconcile_productions_on_startup()
+    except Exception as error:
+        logger.error("本番環境の起動時の整合に失敗しました: %s", type(error).__name__)
+    try:
         services.shares.reconcile_users()
     except Exception as error:
         logger.error("SMB サーバーの利用者を確かめられませんでした: %s", type(error).__name__)
+
+
+async def start_background_tasks(services: SimpleNamespace) -> None:
+    """通知のイベントループを覚え、本番の調査の中継のサーバーと監視の処理を始める。"""
+    services.notifier.attach_loop(asyncio.get_running_loop())
+    try:
+        await services.relay.start()
+    except OSError as error:
+        logger.error("本番の調査の中継を始められませんでした: %s", type(error).__name__)
+    services.monitor.start()
+
+
+async def stop_background_tasks(services: SimpleNamespace) -> None:
+    """監視の処理を止め、中継のサーバーを閉じ、通知のイベントループを忘れる（始めたのと逆の順）。"""
+    await services.monitor.stop()
+    await services.relay.stop()
+    services.notifier.attach_loop(None)
 
 
 def create_app(settings: Optional[Settings] = None, services: Optional[SimpleNamespace] = None) -> FastAPI:
@@ -157,7 +228,11 @@ def create_app(settings: Optional[Settings] = None, services: Optional[SimpleNam
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         logger.info("基盤を起動します")
         initialize(services)
-        yield
+        await start_background_tasks(services)
+        try:
+            yield
+        finally:
+            await stop_background_tasks(services)
 
     app = FastAPI(title="AI アプリ開発環境の払い出し基盤", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.services = services
@@ -167,6 +242,8 @@ def create_app(settings: Optional[Settings] = None, services: Optional[SimpleNam
         users,
         connection_settings,
         environments,
+        production,
+        nas_mounts,
         published_apps,
         share_permissions,
         signing_keys,

@@ -31,6 +31,9 @@ REAL_AI_URL = os.environ.get("E2E_AI_BASE_URL", "")
 REAL_AI_KEY = os.environ.get("E2E_AI_KEY", "") or "local"
 REAL_AI_MODEL = os.environ.get("E2E_AI_MODEL", "")
 CREATE_TIMEOUT = 180
+MAILPIT = os.environ.get("E2E_MAILPIT_URL", "http://mailpit:8025")
+PRODUCTION_APP_DIR = os.path.join(os.path.dirname(__file__), "apps", "production-app")
+RELEASE_TIMEOUT = 900
 # 片付けと NAS の用意に使う使い捨てのコンテナのイメージ（基盤のイメージ。名前で指す）
 HELPER_IMAGE = f"{STACK}-applab"
 
@@ -106,33 +109,39 @@ def restart_platform() -> None:
 
 
 def cleanup_stack() -> None:
-    """テストが残した環境のコンテナ、ネットワーク、保存領域を消し、基盤のデータを空にする。"""
-    for container in client.containers.list(all=True, filters={"name": f"{STACK}-env-"}):
-        container.remove(force=True, v=True)
+    """テストが残した環境と本番環境のコンテナ、ネットワーク、保存領域を消し、基盤のデータを空にする。"""
+    for prefix in (f"{STACK}-env-", f"{STACK}-prod-"):
+        for container in client.containers.list(all=True, filters={"name": prefix}):
+            if container.name.startswith(prefix):
+                container.remove(force=True, v=True)
     applab = stack_container("applab")
     samba = stack_container("samba")
     caddy = stack_container("caddy")
-    for network in client.networks.list(names=[f"{STACK}-envnet-"]):
-        if not network.name.startswith(f"{STACK}-envnet-"):
-            continue
-        for member in (applab, caddy):
-            try:
-                network.disconnect(member, force=True)
-            except docker.errors.APIError:
-                pass
-        network.remove()
-    for volume in client.volumes.list(filters={"name": f"{STACK}-nas-"}):
-        volume.remove(force=True)
+    for prefix in (f"{STACK}-envnet-", f"{STACK}-prod-"):
+        for network in client.networks.list(names=[prefix]):
+            if not network.name.startswith(prefix):
+                continue
+            for member in (applab, caddy):
+                try:
+                    network.disconnect(member, force=True)
+                except docker.errors.APIError:
+                    pass
+            network.remove()
+    for prefix in (f"{STACK}-nas-", f"{STACK}-prod-"):
+        for volume in client.volumes.list(filters={"name": prefix}):
+            if volume.name.startswith(prefix) and volume.name != f"{STACK}-prod-state":
+                volume.remove(force=True)
     applab.stop(timeout=20)
     samba.stop(timeout=10)
     client.containers.run(
         HELPER_IMAGE,
-        ["sh", "-c", "rm -rf /d/* /w/* /s/* /m/*"],
+        ["sh", "-c", "rm -rf /d/* /w/* /s/* /m/* /p/*"],
         volumes={
             f"{STACK}-data": {"bind": "/d", "mode": "rw"},
             f"{STACK}-workspaces": {"bind": "/w", "mode": "rw"},
             f"{STACK}-env-state": {"bind": "/s", "mode": "rw"},
             f"{STACK}-samba-state": {"bind": "/m", "mode": "rw"},
+            f"{STACK}-prod-state": {"bind": "/p", "mode": "rw"},
         },
         remove=True,
     )
@@ -528,3 +537,197 @@ def add_set_version(set_name: str) -> None:
         for command in commands:
             completed = subprocess.run(command, capture_output=True, text=True, timeout=60)
             assert completed.returncode == 0, completed.stderr
+
+
+# ---- テスト用のメールサーバー（Mailpit） ----
+
+def clear_mail() -> None:
+    """テスト用のメールサーバーに届いたメールを空にする。"""
+    response = httpx.delete(f"{MAILPIT}/api/v1/messages", timeout=10)
+    assert response.status_code == 200, response.text
+
+
+def mail_messages() -> list[dict[str, Any]]:
+    """テスト用のメールサーバーに届いたメールの一覧（新しい順）を返す。"""
+    response = httpx.get(f"{MAILPIT}/api/v1/messages", params={"limit": 200}, timeout=10)
+    assert response.status_code == 200, response.text
+    return list(response.json().get("messages") or [])
+
+
+def mails_to(address: str, subject_suffix: str = "") -> list[dict[str, Any]]:
+    """宛先と、件名の終わりの文言で、届いたメールを絞る。"""
+    return [
+        message
+        for message in mail_messages()
+        if any(item.get("Address") == address for item in message.get("To") or [])
+        and str(message.get("Subject", "")).endswith(subject_suffix)
+    ]
+
+
+def mail_text(message: dict[str, Any]) -> str:
+    """メールの本文（テキスト）を返す。"""
+    response = httpx.get(f"{MAILPIT}/api/v1/message/{message['ID']}", timeout=10)
+    assert response.status_code == 200, response.text
+    return str(response.json().get("Text", ""))
+
+
+def wait_for_mail(address: str, subject_suffix: str, timeout: float = 120, count: int = 1) -> list[dict[str, Any]]:
+    """宛先と件名の終わりの文言に合うメールが count 通以上届くまで待つ。"""
+    return wait_until(
+        lambda: (found if len(found := mails_to(address, subject_suffix)) >= count else None),
+        timeout,
+        2,
+        what=f"メール「{subject_suffix}」",
+    )
+
+
+# ---- 本番環境 ----
+
+GIT_FOR_PRODUCTION = {
+    "git_kind": "gitlab",
+    "git_host": "git.example.test",
+    "git_token": "e2e-git-token-0001",
+    "git_user_name": "e2e user",
+}
+
+
+def register_address(api: Api, address: str) -> None:
+    """接続設定にメールアドレスを登録する（AI の接続方式は今のまま。Git の接続先は例示用の値）。"""
+    current = api.get("/api/connection-settings").json()
+    body = {
+        "ai_mode": current["ai_mode"],
+        "ai_base_url": current["ai_base_url"],
+        "ai_key": "",
+        "ai_model": current["ai_model"],
+        **GIT_FOR_PRODUCTION,
+        "git_user_email": address,
+    }
+    response = api.put("/api/connection-settings", body)
+    assert response.status_code == 200, response.text
+
+
+def production_of(api: Api, environment_id: int) -> dict[str, Any]:
+    """本番環境の詳細を返す。"""
+    response = api.get(f"/api/environments/{environment_id}/production")
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def wait_production(
+    api: Api, environment_id: int, state: str = "running", timeout: float = RELEASE_TIMEOUT, **expected: Any
+) -> dict[str, Any]:
+    """本番環境が指定の状態になり、実行中の操作が無くなるまで待つ（expected の項目も一致するまで）。"""
+
+    def check() -> Any:
+        body = production_of(api, environment_id)
+        if body.get("state") != state or body.get("busy"):
+            return None
+        return body if all(body.get(key) == value for key, value in expected.items()) else None
+
+    return wait_until(check, timeout, 2, what=f"本番環境が {state} になること")
+
+
+def create_production(api: Api, environment_id: int) -> dict[str, Any]:
+    """本番環境を作り、稼働中になるまで待つ。"""
+    response = api.post(f"/api/environments/{environment_id}/production")
+    assert response.status_code == 200, response.text
+    return wait_production(api, environment_id, "running", 180)
+
+
+def production_container(production_id: int) -> Any:
+    """本番環境のコンテナを返す。"""
+    return client.containers.get(f"{STACK}-prod-{production_id}")
+
+
+def run_in_production(production_id: int, command: str) -> tuple[int, str]:
+    """本番環境のコンテナの中でコマンドを実行する（テストの準備と確かめのため）。"""
+    result = production_container(production_id).exec_run(["sh", "-c", command])
+    return int(result.exit_code), result.output.decode("utf-8", errors="replace")
+
+
+def commit_production_app(environment_id: int, version: str, broken: bool = False, message: str = "") -> str:
+    """テスト用のアプリを作業フォルダに置き、版の文字列を書き換えてコミットする。コミットを返す。
+
+    broken なら、Web のサービスがすぐ終わる（起動しない）版にする。
+    """
+    code, output = run_in_environment(environment_id, "test -d /workspace/.git || git init -q /workspace")
+    assert code == 0, output
+    write_in_environment(environment_id, "/workspace/.gitignore", ".env\n")
+    for name in ("compose.yaml", ".env.example", "Dockerfile", "server.py"):
+        with open(os.path.join(PRODUCTION_APP_DIR, name), encoding="utf-8") as handle:
+            text = handle.read()
+        if name == "server.py":
+            text = text.replace('VERSION = "version-1"', f'VERSION = "{version}"')
+        if name == "compose.yaml" and broken:
+            text = text.replace("    build: .\n", '    build: .\n    command: ["sh", "-c", "exit 1"]\n')
+        write_in_environment(environment_id, f"/workspace/{name}", text)
+    code, output = run_in_environment(
+        environment_id,
+        "git add -A && git -c user.name=e2e -c user.email=e2e@example.test commit -q --allow-empty -m "
+        + shlex.quote(message or version)
+        + " && git rev-parse HEAD",
+    )
+    assert code == 0, output
+    return output.strip().splitlines()[-1]
+
+
+def set_basic_dotenv(environment_id: int, password: str = "db-secret-pass-9876") -> None:
+    """テスト用のアプリが要る本番の .env の項目を、環境の中のコマンドで置く。"""
+    write_in_environment(environment_id, "/workspace/.env", f"APPLAB_PROD_DB_PASSWORD={password}\n")
+    for arguments in (
+        ("prod", "env", "secret", "DB_PASSWORD"),
+        ("prod", "env", "set", "DB_MAX_CONNECTIONS", "50"),
+        ("prod", "env", "set", "WEB_PORT", "8000"),
+        ("prod", "env", "set", "WEB_MEMORY", "256m"),
+    ):
+        code, out, err = applab(environment_id, *arguments)
+        assert code == 0, out + err
+
+
+def http_get(url: str, cookies: Optional[dict[str, str]] = None, timeout: float = 15) -> httpx.Response:
+    """URL を開く（公開アプリの関門を通るときはログインのクッキーを付ける）。"""
+    return httpx.get(url, cookies=cookies or {}, timeout=timeout, follow_redirects=False)
+
+
+def app_cookies(api: Api) -> dict[str, str]:
+    """利用者のログインのクッキー（公開アプリの関門を通るため）。"""
+    return dict(api.http.cookies)
+
+
+# ---- 本番環境のシナリオの共通の準備 ----
+
+def owner_with_address(make_user: Callable[..., dict[str, str]], prefix: str = "prod") -> tuple[dict[str, str], Api, str]:
+    """メールアドレスを登録した持ち主を作る。"""
+    owner = make_user(prefix)
+    api = Api(owner["username"], PASSWORD)
+    address = f"{owner['username']}@example.com"
+    register_address(api, address)
+    return owner, api, address
+
+
+def released_production(
+    api: Api, environment_id: int, version: str = "version-1", wait_minutes: int = 0
+) -> tuple[dict[str, Any], str]:
+    """本番環境を作り、公開アプリ web と本番の .env を用意して、テスト用のアプリをリリースする。"""
+    production = create_production(api, environment_id)
+    code, out, err = applab(environment_id, "app", "add", "web", "8000", "--prod")
+    assert code == 0, out + err
+    commit = commit_production_app(environment_id, version)
+    set_basic_dotenv(environment_id)
+    if wait_minutes:
+        assert applab(environment_id, "prod", "wait", str(wait_minutes))[0] == 0
+    code, out, err = applab(environment_id, "prod", "release")
+    assert code == 0, out + err
+    wait_production(api, environment_id, "running", last_result="リリースしました")
+    detail = production_of(api, environment_id)
+    assert detail["current"]["commit"] == commit
+    return detail, commit
+
+
+def app_url(detail: dict[str, Any]) -> str:
+    return str(detail["apps"][0]["url"])
+
+
+def page_text(page: Any, url: str) -> str:
+    page.goto(url)
+    return body_text(page)

@@ -12,6 +12,7 @@ if [ ! -d "$REPO" ]; then
   mkdir -p claude/skills/sample-skill workspace
   printf -- '---\nname: sample-skill\ndescription: テスト用のスキル\n---\nテスト用のスキルです。\n' > claude/skills/sample-skill/SKILL.md
   printf '{"hooks": {"SessionStart": []}}\n' > claude/settings.json
+  printf '# テスト用のセット\n\n利用者の設定フォルダに置く指示です。\n' > claude/CLAUDE.md
   printf '# テスト用のセット\n\nこの作業フォルダは、テスト用のセットで用意しました。\n' > workspace/CLAUDE.md
   printf '要件定義を始めてください。まず、利用者に作りたいアプリを質問してください。\n' > first-prompt.md
   git add -A

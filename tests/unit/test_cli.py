@@ -188,3 +188,37 @@ def test_引数が合わなければ終了コード1で何もしない(world, ar
     assert out == ""
     assert platform.docker.calls == before
     assert len(platform.services.environments.list_all()) == 3
+
+
+# ---- send-test-mail ----
+
+
+def test_send_test_mailは確認のメールを1通送る(platform):
+    code, out, err = run(platform, "send-test-mail", "admin@example.test")
+    assert (code, out, err) == (0, "送りました\n", "")
+    assert len(platform.mail.sent) == 1
+    to, subject, _body = platform.mail.sent[0]
+    assert (to, subject) == ("admin@example.test", "[applab] 通知のメールの確認")
+
+
+@pytest.mark.parametrize("address", ["not-an-address", "a@b", "@example.test", "a b@example.test"])
+def test_send_test_mailは宛先の形式を確かめる(platform, address):
+    code, out, err = run(platform, "send-test-mail", address)
+    assert (code, out, err) == (1, "", "メールアドレスの形式が違います\n")
+    assert platform.mail.sent == []
+
+
+def test_send_test_mailは送れなければ応答を標準エラー出力に出す(platform):
+    from mail_client import MailError
+
+    platform.mail.error = MailError("認証に失敗しました: 535 5.7.8 Authentication failed")
+    code, out, err = run(platform, "send-test-mail", "admin@example.test")
+    assert (code, out) == (1, "")
+    assert err == "認証に失敗しました: 535 5.7.8 Authentication failed\n"
+
+
+def test_send_test_mailはメールサーバーが無ければ失敗(make_platform):
+    platform = make_platform(smtp_host="")
+    code, _out, err = run(platform, "send-test-mail", "admin@example.test")
+    assert code == 1
+    assert "メールサーバーが設定されていません" in err

@@ -164,3 +164,24 @@ def test_引用符で囲んだ空の値は無い扱いで断る(repository):
     write(repository, ".gitignore", ".env\n")
     write(repository, ".env", 'APPLAB_AI_KEY=""\n')
     assert failure(["APPLAB_AI_KEY"], repository) == ".env に APPLAB_AI_KEY がありません"
+
+
+def test_本番の秘密はAPPLAB_PRODの変数から読む(repository):
+    write(repository, ".gitignore", ".env\n")
+    write(repository, ".env", "APPLAB_PROD_DB_PASSWORD='p@ss $word'\nAPPLAB_AI_KEY=k\n")
+    assert applab_secrets.production_secret_name("DB_PASSWORD") == "APPLAB_PROD_DB_PASSWORD"
+    assert applab_secrets.read_production_secret("DB_PASSWORD", cwd=str(repository)) == "p@ss $word"
+
+
+def test_本番の秘密の変数が無ければその名前を出して断る(repository):
+    write(repository, ".gitignore", ".env\n")
+    write(repository, ".env", "APPLAB_PROD_OTHER=1\n")
+    with pytest.raises(RuntimeError) as caught:
+        applab_secrets.read_production_secret("DB_PASSWORD", cwd=str(repository))
+    assert str(caught.value) == ".env に APPLAB_PROD_DB_PASSWORD がありません"
+
+
+def test_本番の秘密も読む前にGitとenvを確かめる(repository):
+    with pytest.raises(RuntimeError) as caught:
+        applab_secrets.read_production_secret("DB_PASSWORD", cwd=str(repository))
+    assert str(caught.value) == NO_DOTENV
