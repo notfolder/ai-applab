@@ -246,3 +246,7 @@
 | `DS-IF-DOCKER-OPEN-ENGINE-SOCKET` | `external/docker/src/docker_engine_socket.py::EngineSocketError` | 連携ライブラリの例外 |
 | `DS-MD-NAS-MOUNT-SPECS` | `src/applab/services/nas_mount_specs.py` | 環境と本番環境で共通の NAS のマウントの指定の用意 |
 | `DS-FN-PREPARE-NAS-MOUNT-SPECS` | `src/applab/services/nas_mount_specs.py::prepare_nas_mount_specs` | 関数 |
+| `DS-MD-APP-PROBE` | `src/applab/services/app_probe.py` | 公開アプリへの接続の試しと起動の確認 |
+| `DS-CL-APP-PROBE` | `src/applab/services/app_probe.py::AppProbe` | クラス |
+| `DS-FN-PROBE-APP` | `src/applab/services/app_probe.py::AppProbe.probe` | 関数 |
+| `DS-FN-WAIT-FOR-STARTUP` | `src/applab/services/app_probe.py::AppProbe.wait_for_startup` | 関数 |
