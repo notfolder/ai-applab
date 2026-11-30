@@ -257,3 +257,10 @@
 | `DS-FN-BUILD-NOTIFICATION-MESSAGE` | `src/applab/services/notifications.py::NotificationService.build_owner_message` | 関数（持ち主の変更の知らせ） |
 | `DS-FN-SEND-NOTIFICATION-WITH-RETRY` | `src/applab/services/notifications.py::NotificationService.send_with_retry` | 関数 |
 | `DS-IF-NOTIFICATION-EMAIL` | `src/applab/services/notifications.py::NotificationService.build_message` | 通知のメールの形式 |
+| `DS-MD-PRODUCTION-DOTENV-SERVICE` | `src/applab/services/production_dotenv.py` | 本番の `.env` の項目 |
+| `DS-CL-PRODUCTION-DOTENV-SERVICE` | `src/applab/services/production_dotenv.py::ProductionDotenvService` | クラス |
+| `DS-FN-VALIDATE-DOTENV-ITEM` | `src/applab/services/production_dotenv.py::ProductionDotenvService.validate_item` | 関数 |
+| `DS-FN-SNAPSHOT-PRODUCTION-DOTENV` | `src/applab/services/production_dotenv.py::ProductionDotenvService.save_snapshot` | 関数（写しの保存） |
+| `DS-FN-SNAPSHOT-PRODUCTION-DOTENV` | `src/applab/services/production_dotenv.py::ProductionDotenvService.restore_snapshot` | 関数（写しへの戻し） |
+| `DS-FN-WRITE-PRODUCTION-DOTENV-FILE` | `src/applab/services/production_dotenv.py::ProductionDotenvService.write_file` | 関数 |
+| `DS-SC-PRODUCTION-DOTENV-FILE` | `src/applab/services/production_dotenv.py::render_dotenv` | 本番環境に置く `.env` のファイルの形式 |
