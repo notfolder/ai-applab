@@ -18,10 +18,11 @@ from nas_volume_client import NasError, NasVolumeClient
 from sqlalchemy import update
 from sqlalchemy.orm import Session, sessionmaker
 
-from applab.config import ENVIRONMENT_UI_PORT, ENVIRONMENT_UID, INTERNAL_ALIAS, Settings
+from applab.config import ENVIRONMENT_UI_PORT, ENVIRONMENT_UID, INTERNAL_ALIAS, RELAY_PORT, Settings
 from applab.database import session_scope
 from applab.errors import DomainError
 from applab.models import ConnectionSettings, Environment
+from applab.services.nas_mount_specs import prepare_nas_mount_specs
 from applab.services.shares import ShareService
 from applab.services.skill_sets import SkillSetService, chown_tree
 from applab.services.ui_language import DEFAULT_UI_LANGUAGE, normalize_ui_language
@@ -223,7 +224,12 @@ class EnvironmentProvisioner:
         self._place_common_skills(home_dir)
         self._write_permission_default(home_dir)
 
-        mount_specs, nas_failed = self._prepare_nas_mounts(environment_id, mounts)
+        mount_specs, nas_failed = prepare_nas_mount_specs(
+            self._nas,
+            settings.nas_configured,
+            mounts,
+            lambda mount_id: settings.nas_volume(environment_id, mount_id),
+        )
         spec = self.build_container_spec(environment_id, internal_token, connection_values, mount_specs)
         try:
             self._docker.create_container(spec)
@@ -353,32 +359,6 @@ class EnvironmentProvisioner:
         except PermissionError:
             pass
 
-    def _prepare_nas_mounts(
-        self, environment_id: int, mounts: Sequence[tuple[int, str, str, bool]]
-    ) -> tuple[list[dict[str, Any]], bool]:
-        """NAS のマウントごとに保存領域を作り直し、接続できるかを確かめる。
-
-        接続できないマウント先は、書き込みできない空のフォルダにする。
-        """
-        specs: list[dict[str, Any]] = []
-        failed = False
-        for mount_id, nas_path, target_path, read_only in mounts:
-            volume = self._settings.nas_volume(environment_id, mount_id)
-            connected = False
-            if self._settings.nas_configured:
-                try:
-                    self._nas.remove_volume(volume)
-                    self._nas.create_volume(volume, nas_path)
-                    connected = self._nas.probe_volume(volume)
-                except NasError:
-                    connected = False
-            if connected:
-                specs.append({"Type": "volume", "Source": volume, "Target": target_path, "ReadOnly": bool(read_only)})
-            else:
-                failed = True
-                specs.append({"Type": "tmpfs", "Target": target_path, "ReadOnly": True})
-        return specs, failed
-
     def build_container_spec(
         self,
         environment_id: int,
@@ -389,7 +369,7 @@ class EnvironmentProvisioner:
         """環境のコンテナの指定を組み立てる。
 
         特権を与え、サーバーの Docker のソケットは渡さない。保存領域は、その環境のフォルダだけをマウントする。
-        NAS の部署共通アカウントは渡さない。
+        NAS の部署共通アカウントは渡さない。本番の調査の中継の URL（``APPLAB_RELAY_URL``）を渡す。
 
         Args:
             environment_id: 環境の番号。
@@ -409,6 +389,7 @@ class EnvironmentProvisioner:
             "APPLAB_INTERNAL_URL": settings.internal_url,
             "APPLAB_ENV_TOKEN": internal_token,
             "APPLAB_PUBLIC_URL": settings.base_url,
+            "APPLAB_RELAY_URL": f"tcp://{INTERNAL_ALIAS}:{RELAY_PORT}",
         }
         if connection.get("ai_mode") == "endpoint":
             environment["ANTHROPIC_BASE_URL"] = connection.get("ai_base_url") or ""

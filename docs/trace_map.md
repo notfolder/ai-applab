@@ -244,3 +244,5 @@
 | `DS-MD-DOCKER-ENGINE-SOCKET` | `external/docker/src/docker_engine_socket.py` | Docker の生の接続の連携ライブラリ |
 | `DS-IF-DOCKER-OPEN-ENGINE-SOCKET` | `external/docker/src/docker_engine_socket.py::open_engine_socket` | 連携ライブラリの操作 |
 | `DS-IF-DOCKER-OPEN-ENGINE-SOCKET` | `external/docker/src/docker_engine_socket.py::EngineSocketError` | 連携ライブラリの例外 |
+| `DS-MD-NAS-MOUNT-SPECS` | `src/applab/services/nas_mount_specs.py` | 環境と本番環境で共通の NAS のマウントの指定の用意 |
+| `DS-FN-PREPARE-NAS-MOUNT-SPECS` | `src/applab/services/nas_mount_specs.py::prepare_nas_mount_specs` | 関数 |
