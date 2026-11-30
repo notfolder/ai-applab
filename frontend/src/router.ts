@@ -1,4 +1,4 @@
-// 画面のパスの定義と、ログインしていないときのログイン画面への移動。
+// 画面のパスの定義（本番環境の詳細画面を含む）と、ログインしていないときのログイン画面への移動。
 import { createRouter, createWebHistory } from 'vue-router'
 
 import { loadSession, session, setUnauthorizedHandler } from './api'
@@ -7,6 +7,7 @@ import EnvironmentDetailView from './views/EnvironmentDetailView.vue'
 import EnvironmentListView from './views/EnvironmentListView.vue'
 import LoginView from './views/LoginView.vue'
 import PersonalSettingsView from './views/PersonalSettingsView.vue'
+import ProductionDetailView from './views/ProductionDetailView.vue'
 import UserAdminView from './views/UserAdminView.vue'
 
 export const router = createRouter({
@@ -17,6 +18,7 @@ export const router = createRouter({
     { path: '/environments', component: EnvironmentListView },
     { path: '/environments/new', component: EnvironmentCreateView },
     { path: '/environments/:id', component: EnvironmentDetailView },
+    { path: '/environments/:id/production', component: ProductionDetailView },
     { path: '/settings', component: PersonalSettingsView },
     { path: '/users', component: UserAdminView, meta: { adminOnly: true } },
     { path: '/:pathMatch(.*)*', redirect: '/environments' },

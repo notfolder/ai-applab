@@ -14,6 +14,14 @@ export interface Me {
 /** 利用者の管理画面の 1 行。 */
 export interface User extends Me {
   is_active: boolean
+  has_production?: boolean
+}
+
+/** 利用者の管理画面の、利用者の環境の 1 行。 */
+export interface UserEnvironment {
+  id: number
+  name: string
+  has_production: boolean
 }
 
 /** 環境の状態。 */
@@ -32,6 +40,26 @@ export interface EnvironmentSummary {
   screen_port: number
   screen_url: string
   has_set_update?: boolean
+  production: ProductionSummary | null
+}
+
+/** 本番環境の状態。 */
+export type ProductionState =
+  | 'creating'
+  | 'running'
+  | 'releasing'
+  | 'rolling_back'
+  | 'changing'
+  | 'stopped'
+  | 'startup_failed'
+  | 'error'
+
+/** 本番環境の要約（環境の一覧と詳細に付く）。 */
+export interface ProductionSummary {
+  id: number
+  state: ProductionState | string
+  monitoring_state: 'unmonitored' | 'up' | 'down' | string
+  busy: boolean
 }
 
 /** 公開アプリを開ける人。 */
@@ -47,7 +75,8 @@ export type Visibility = 'specified' | 'all'
 /** 公開アプリ。 */
 export interface PublishedApp {
   id: number
-  environment_id: number
+  environment_id: number | null
+  production_id?: number | null
   name: string
   internal_port: number
   public_port: number
@@ -81,6 +110,49 @@ export interface EnvironmentDetail extends EnvironmentSummary {
   share: { name: string; path: string; permissions: SharePermission[] }
   nas_mounts: NasMount[]
   max_apps: number
+}
+
+/** リリースした版。 */
+export interface ReleasedVersion {
+  commit: string
+  released_at: string
+}
+
+/** 本番の .env の項目。秘密は末尾 4 文字だけの伏せ字。 */
+export interface DotenvItem {
+  name: string
+  value: string
+  is_secret: boolean
+}
+
+/** 中継の記録の 1 件。 */
+export interface RelayRecord {
+  recorded_at: string
+  operation: string
+  command: string
+  refused: boolean
+}
+
+/** 本番環境の詳細。 */
+export interface ProductionDetail {
+  id: number
+  environment_id: number
+  environment_name: string
+  state: ProductionState | string
+  monitoring_state: string
+  busy: boolean
+  error_message: string | null
+  warnings: string[]
+  current: ReleasedVersion | null
+  previous: ReleasedVersion | null
+  last_result: string | null
+  apps: PublishedApp[]
+  max_apps: number
+  limits: { memory_gb: number; cpus: number; memory_max: number; cpus_max: number }
+  startup_wait_minutes: number
+  nas_mounts: NasMount[]
+  dotenv: DotenvItem[]
+  relay_records: RelayRecord[]
 }
 
 /** 作成画面に出すセット。 */
@@ -285,6 +357,24 @@ export function enableUser(userId: number): Promise<User> {
   return request<User>('POST', `/api/users/${segment(userId)}/enable`, {})
 }
 
+/** 利用者の環境の一覧（名前、本番環境の有無）を取得する。 */
+export function listUserEnvironments(userId: number): Promise<UserEnvironment[]> {
+  return request<UserEnvironment[]>('GET', `/api/users/${segment(userId)}/environments`)
+}
+
+/** 利用者の環境の持ち主を、新しい持ち主のユーザー名の利用者に変える。 */
+export function transferEnvironmentOwner(
+  userId: number,
+  environmentId: number,
+  username: string,
+): Promise<EnvironmentSummary> {
+  return request<EnvironmentSummary>(
+    'POST',
+    `/api/users/${segment(userId)}/environments/${segment(environmentId)}/transfer`,
+    { username },
+  )
+}
+
 /** 利用者のパスワードを再設定する。 */
 export function resetUserPassword(userId: number, password: string): Promise<User> {
   return request<User>('POST', `/api/users/${segment(userId)}/reset-password`, { password })
@@ -404,4 +494,127 @@ export async function removeSharePermission(environmentId: number, username: str
     `/api/environments/${segment(environmentId)}/share-permissions/${segment(username)}`,
   )
   return result.permissions
+}
+
+// ---- NAS のマウント ----
+
+/** NAS のマウントの追加で送る内容。 */
+export interface NasMountInput {
+  nas_path: string
+  target_path: string
+  read_only: boolean
+}
+
+/** 環境の NAS のマウントの追加を頼む（環境を作り直す）。 */
+export async function addEnvironmentNasMount(environmentId: number, input: NasMountInput): Promise<void> {
+  await request('POST', `/api/environments/${segment(environmentId)}/nas-mounts`, input)
+}
+
+/** 環境の NAS のマウントの解除を頼む（環境を作り直す）。 */
+export async function removeEnvironmentNasMount(environmentId: number, targetPath: string): Promise<void> {
+  await request(
+    'DELETE',
+    `/api/environments/${segment(environmentId)}/nas-mounts?target_path=${encodeURIComponent(targetPath)}`,
+  )
+}
+
+/** 本番環境の NAS のマウントの追加を頼む（本番環境を作り直す）。 */
+export async function addProductionNasMount(environmentId: number, input: NasMountInput): Promise<void> {
+  await request('POST', `/api/environments/${segment(environmentId)}/production/nas-mounts`, input)
+}
+
+/** 本番環境の NAS のマウントの解除を頼む（本番環境を作り直す）。 */
+export async function removeProductionNasMount(environmentId: number, targetPath: string): Promise<void> {
+  await request(
+    'DELETE',
+    `/api/environments/${segment(environmentId)}/production/nas-mounts?target_path=${encodeURIComponent(targetPath)}`,
+  )
+}
+
+// ---- 本番環境 ----
+
+function productionPath(environmentId: number | string, suffix = ''): string {
+  return `/api/environments/${segment(environmentId)}/production${suffix}`
+}
+
+/** 本番環境の作成を頼む。 */
+export function createProduction(environmentId: number): Promise<ProductionSummary> {
+  return request<ProductionSummary>('POST', productionPath(environmentId), {})
+}
+
+/** 本番環境の詳細を取得する。 */
+export function getProduction(environmentId: number | string): Promise<ProductionDetail> {
+  return request<ProductionDetail>('GET', productionPath(environmentId))
+}
+
+/** 確認のために入力された環境の名前を付けて、本番環境の削除を頼む。 */
+export async function deleteProduction(environmentId: number, name: string): Promise<void> {
+  await request('DELETE', productionPath(environmentId), { name })
+}
+
+/** リリースを頼む。コミットが空なら最新。 */
+export function releaseProduction(
+  environmentId: number,
+  commit: string,
+): Promise<ProductionSummary & { uncommitted: boolean }> {
+  return request<ProductionSummary & { uncommitted: boolean }>('POST', productionPath(environmentId, '/release'), {
+    commit,
+  })
+}
+
+/** 前の版に戻すことを頼む。 */
+export function rollbackProduction(environmentId: number): Promise<ProductionSummary> {
+  return request<ProductionSummary>('POST', productionPath(environmentId, '/rollback'), {})
+}
+
+/** 再起動を頼む。サービスの名前が空ならすべて。 */
+export function restartProduction(environmentId: number, service: string): Promise<ProductionSummary> {
+  return request<ProductionSummary>('POST', productionPath(environmentId, '/restart'), { service })
+}
+
+/** 本番環境の停止を頼む。 */
+export function stopProduction(environmentId: number): Promise<ProductionSummary> {
+  return request<ProductionSummary>('POST', productionPath(environmentId, '/stop'), {})
+}
+
+/** 本番環境の再開を頼む。 */
+export function resumeProduction(environmentId: number): Promise<ProductionSummary> {
+  return request<ProductionSummary>('POST', productionPath(environmentId, '/resume'), {})
+}
+
+/** 本番の .env の項目の追加と変更を頼む。 */
+export function setProductionDotenv(
+  environmentId: number,
+  name: string,
+  value: string,
+  isSecret: boolean,
+): Promise<ProductionSummary> {
+  return request<ProductionSummary>('PUT', productionPath(environmentId, `/dotenv/${segment(name)}`), {
+    value,
+    is_secret: isSecret,
+  })
+}
+
+/** 本番の .env の項目の削除を頼む。 */
+export function deleteProductionDotenv(environmentId: number, name: string): Promise<ProductionSummary> {
+  return request<ProductionSummary>('DELETE', productionPath(environmentId, `/dotenv/${segment(name)}`))
+}
+
+/** 本番環境の上限の変更を頼む。 */
+export function setProductionLimits(
+  environmentId: number,
+  memory: number | string,
+  cpus: number | string,
+): Promise<ProductionSummary> {
+  return request<ProductionSummary>('PUT', productionPath(environmentId, '/limits'), { memory, cpus })
+}
+
+/** 起動を待つ時間を変える。 */
+export function setProductionStartupWait(environmentId: number, minutes: number | string): Promise<ProductionSummary> {
+  return request<ProductionSummary>('PUT', productionPath(environmentId, '/startup-wait'), { minutes })
+}
+
+/** 本番環境の公開アプリを登録する。 */
+export function registerProductionApp(environmentId: number, name: string, port: string): Promise<PublishedApp> {
+  return request<PublishedApp>('POST', productionPath(environmentId, '/apps'), { name, port })
 }

@@ -206,11 +206,11 @@
 | `DS-IF-SETTINGS-COMMAND-WITH-PRODUCTION` | `environment/tools/applab.py::main` | 環境の中のコマンド |
 | `DS-IF-SETTINGS-COMMAND-WITH-PRODUCTION` | `environment/tools/applab.py::call_platform` | 環境の中のコマンド専用の API の呼び出し |
 | `DS-IF-LOGIN-SCREEN` | `frontend/src/views/LoginView.vue::LoginView` | 画面 |
-| `DS-IF-ENVIRONMENT-LIST-SCREEN` | `frontend/src/views/EnvironmentListView.vue::EnvironmentListView` | 画面 |
+| `DS-IF-ENVIRONMENT-LIST-SCREEN-WITH-PRODUCTION` | `frontend/src/views/EnvironmentListView.vue::EnvironmentListView` | 画面 |
 | `DS-IF-ENVIRONMENT-CREATE-SCREEN` | `frontend/src/views/EnvironmentCreateView.vue::EnvironmentCreateView` | 画面 |
-| `DS-IF-ENVIRONMENT-DETAIL-SCREEN` | `frontend/src/views/EnvironmentDetailView.vue::EnvironmentDetailView` | 画面 |
-| `DS-IF-PERSONAL-SETTINGS-SCREEN` | `frontend/src/views/PersonalSettingsView.vue::PersonalSettingsView` | 画面 |
-| `DS-IF-USER-ADMIN-SCREEN` | `frontend/src/views/UserAdminView.vue::UserAdminView` | 画面 |
+| `DS-IF-ENVIRONMENT-DETAIL-SCREEN-WITH-PRODUCTION` | `frontend/src/views/EnvironmentDetailView.vue::EnvironmentDetailView` | 画面 |
+| `DS-IF-PERSONAL-SETTINGS-SCREEN-WITH-NOTIFICATION-ADDRESS` | `frontend/src/views/PersonalSettingsView.vue::PersonalSettingsView` | 画面 |
+| `DS-IF-USER-ADMIN-SCREEN-WITH-OWNER-TRANSFER` | `frontend/src/views/UserAdminView.vue::UserAdminView` | 画面 |
 | `DS-TS-USER-ADMINISTRATION-E2E` | `e2e/test_users_and_settings.py::test_user_administration` | E2E テスト |
 | `DS-TS-CONNECTION-SETTINGS-E2E` | `e2e/test_users_and_settings.py::test_connection_settings` | E2E テスト |
 | `DS-TS-ADMIN-CLEANUP-CLI-E2E` | `e2e/test_users_and_settings.py::test_admin_cleanup_cli` | E2E テスト |
@@ -360,3 +360,5 @@
 | `DS-FN-START-BACKGROUND-TASKS` | `src/applab/main.py::stop_background_tasks` | 関数（止めるとき） |
 | `DS-FN-READ-DOTENV-SECRETS` | `environment/tools/applab_secrets.py::read_production_secret` | 関数（本番の秘密） |
 | `DS-SC-DOTENV-SECRETS-WITH-PRODUCTION` | `environment/tools/applab_secrets.py::production_secret_name` | 本番の秘密の変数の名前 APPLAB_PROD_<項目の名前> |
+| `DS-MD-PRODUCTION-DETAIL-VIEW` | `frontend/src/views/ProductionDetailView.vue` | 本番環境の詳細画面 |
+| `DS-IF-PRODUCTION-DETAIL-SCREEN` | `frontend/src/views/ProductionDetailView.vue::ProductionDetailView` | 画面 |

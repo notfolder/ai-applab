@@ -1,16 +1,19 @@
 <script setup lang="ts">
-// 利用者の管理画面。管理者が、利用者の一覧を見て、登録・無効化・有効化・パスワードの再設定を行う。
+// 利用者の管理画面。管理者が、利用者の一覧を見て、登録・無効化・有効化・パスワードの再設定・環境の持ち主の変更を行う。
 import { onMounted, reactive, ref } from 'vue'
 
 import {
   disableUser,
   enableUser,
+  listUserEnvironments,
   listUsers,
   registerUser,
   resetUserPassword,
   shownError,
+  transferEnvironmentOwner,
   type ShownError,
   type User,
+  type UserEnvironment,
 } from '../api'
 
 const users = ref<User[]>([])
@@ -38,6 +41,74 @@ async function onToggle(action: (userId: number) => Promise<unknown>, user: User
   } catch (error) {
     usersError.value = shownError(error).message
   }
+  await reload()
+}
+
+// ---- 本番環境を持つ利用者の無効化の確認 ----
+
+const DISABLE_NOTICE = '無効化すると、その利用者はログインできず、環境が停止します'
+const DISABLE_PRODUCTION_NOTICE = 'この利用者の本番環境が止まります。部門の人が使っているなら、先に持ち主を変えてください'
+const disableDialog = ref(false)
+const disableTarget = ref<User | null>(null)
+
+/** 無効化する。本番環境を持つ利用者なら、先に確認を出す。 */
+function onDisable(user: User): void {
+  if (!user.has_production) {
+    void onToggle(disableUser, user)
+    return
+  }
+  disableTarget.value = user
+  disableDialog.value = true
+}
+
+async function confirmDisable(): Promise<void> {
+  const target = disableTarget.value
+  disableDialog.value = false
+  if (target) {
+    await onToggle(disableUser, target)
+  }
+}
+
+// ---- 利用者の環境と持ち主の変更 ----
+
+const environmentsOwner = ref<User | null>(null)
+const ownerEnvironments = ref<UserEnvironment[]>([])
+const transferInputs = reactive<Record<number, string>>({})
+const transferErrors = reactive<Record<number, string>>({})
+
+async function loadOwnerEnvironments(user: User): Promise<void> {
+  try {
+    ownerEnvironments.value = await listUserEnvironments(user.id)
+  } catch (error) {
+    usersError.value = shownError(error).message
+  }
+}
+
+/** 利用者の環境の一覧を出す。 */
+async function onShowEnvironments(user: User): Promise<void> {
+  usersError.value = ''
+  environmentsOwner.value = user
+  ownerEnvironments.value = []
+  await loadOwnerEnvironments(user)
+}
+
+/** 入力された新しい持ち主のユーザー名の利用者に、環境の持ち主を変える。 */
+async function onTransfer(environment: UserEnvironment): Promise<void> {
+  const owner = environmentsOwner.value
+  if (!owner) {
+    return
+  }
+  transferErrors[environment.id] = ''
+  usersMessage.value = ''
+  try {
+    const username = (transferInputs[environment.id] ?? '').trim()
+    await transferEnvironmentOwner(owner.id, environment.id, username)
+    transferInputs[environment.id] = ''
+    usersMessage.value = `${environment.name} の持ち主を ${username} に変えました`
+  } catch (error) {
+    transferErrors[environment.id] = shownError(error).message
+  }
+  await loadOwnerEnvironments(owner)
   await reload()
 }
 
@@ -161,7 +232,7 @@ onMounted(() => void reload())
                     variant="outlined"
                     color="error"
                     data-testid="user-disable"
-                    @click="onToggle(disableUser, user)"
+                    @click="onDisable(user)"
                   >
                     無効化
                   </v-btn>
@@ -171,11 +242,45 @@ onMounted(() => void reload())
                   <v-btn size="small" variant="outlined" data-testid="user-reset" @click="openResetDialog(user)">
                     パスワードの再設定
                   </v-btn>
+                  <v-btn size="small" variant="outlined" data-testid="user-environments" @click="onShowEnvironments(user)">
+                    環境
+                  </v-btn>
                 </div>
               </td>
             </tr>
           </tbody>
         </v-table>
+      </v-card-text>
+    </v-card>
+
+    <v-card v-if="environmentsOwner" class="section" variant="outlined" data-testid="owner-environments">
+      <v-card-title>{{ environmentsOwner.username }} の環境</v-card-title>
+      <v-card-text>
+        <div v-if="ownerEnvironments.length === 0" class="muted">環境はありません</div>
+        <div
+          v-for="environment in ownerEnvironments"
+          :key="environment.id"
+          class="transfer-row"
+          :data-testid="`owner-env-row-${environment.name}`"
+        >
+          <form class="inline-form" @submit.prevent="onTransfer(environment)">
+            <strong class="transfer-name">{{ environment.name }}</strong>
+            <span data-testid="owner-env-production">{{ environment.has_production ? '本番環境あり' : '本番環境なし' }}</span>
+            <label class="inline-label" :for="`transfer-input-${environment.id}`">新しい持ち主</label>
+            <input
+              :id="`transfer-input-${environment.id}`"
+              v-model="transferInputs[environment.id]"
+              class="text-input"
+              type="text"
+              autocomplete="off"
+              data-testid="transfer-input"
+            />
+            <v-btn type="submit" size="small" variant="outlined" data-testid="transfer-submit">持ち主を変える</v-btn>
+          </form>
+          <div v-if="transferErrors[environment.id]" class="field-error" data-testid="transfer-error">
+            {{ transferErrors[environment.id] }}
+          </div>
+        </div>
       </v-card-text>
     </v-card>
 
@@ -249,6 +354,20 @@ onMounted(() => void reload())
       </v-card-text>
     </v-card>
 
+    <v-dialog v-model="disableDialog" max-width="560">
+      <v-card data-testid="disable-dialog">
+        <v-card-text>
+          <div>{{ DISABLE_NOTICE }}</div>
+          <div data-testid="disable-production-notice">{{ DISABLE_PRODUCTION_NOTICE }}</div>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" data-testid="disable-cancel" @click="disableDialog = false">やめる</v-btn>
+          <v-btn color="error" variant="flat" data-testid="disable-confirm" @click="confirmDisable">無効化する</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <v-dialog v-model="resetDialog" max-width="480">
       <v-card data-testid="reset-dialog">
         <v-card-title>{{ resetTarget?.username }} のパスワードを再設定します</v-card-title>
@@ -280,6 +399,15 @@ onMounted(() => void reload())
 </template>
 
 <style scoped>
+.transfer-row {
+  border-top: 1px solid #ddd;
+  padding: 10px 0;
+}
+
+.transfer-name {
+  min-width: 140px;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

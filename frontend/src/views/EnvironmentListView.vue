@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 環境の一覧画面。基盤からの連絡、環境の一覧、環境ごとの開く・詳細・停止・再開・削除。
+// 環境の一覧画面。基盤からの連絡、環境の一覧（本番環境の状態を含む）、環境ごとの開く・詳細・本番・停止・再開・削除。
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 import {
@@ -22,6 +22,39 @@ const STATE_LABELS: Record<string, string> = {
   running: '稼働中',
   stopped: '停止中',
   error: 'エラー',
+}
+
+const PRODUCTION_STATE_LABELS: Record<string, string> = {
+  creating: '作成中',
+  running: '稼働中',
+  releasing: 'リリース中',
+  rolling_back: '前の版に戻し中',
+  changing: '変更中',
+  stopped: '停止中',
+  startup_failed: '起動しませんでした',
+  error: 'エラー',
+}
+
+const MONITORING_LABELS: Record<string, string> = {
+  up: '動いている',
+  down: '止まっている',
+  unmonitored: '監視していない',
+}
+
+/** 本番の列の表示。本番環境が無ければ「無し」、あれば「本番環境の状態・監視の状態」。 */
+function productionLabel(environment: EnvironmentSummary): string {
+  const production = environment.production
+  if (!production) {
+    return '無し'
+  }
+  const state = PRODUCTION_STATE_LABELS[production.state] ?? production.state
+  const monitoring = MONITORING_LABELS[production.monitoring_state] ?? production.monitoring_state
+  return `${state}・${monitoring}`
+}
+
+/** 一覧を取り直し続けるか。作成中か操作の実行中の環境か、本番環境があるあいだは取り直す。 */
+function needsReload(environment: EnvironmentSummary): boolean {
+  return environment.state === 'creating' || environment.busy || environment.production !== null
 }
 
 const announcements = ref<string[]>([])
@@ -54,7 +87,7 @@ async function reload(): Promise<void> {
     }
     return
   }
-  if (!unmounted && environments.value.some((environment) => environment.state === 'creating' || environment.busy)) {
+  if (!unmounted && environments.value.some(needsReload)) {
     timer = window.setTimeout(() => void reload(), RELOAD_INTERVAL)
   }
 }
@@ -178,6 +211,7 @@ onBeforeUnmount(() => {
               <th>セット</th>
               <th>状態</th>
               <th>公開アプリ</th>
+              <th>本番</th>
               <th>操作</th>
             </tr>
           </thead>
@@ -198,6 +232,7 @@ onBeforeUnmount(() => {
                 <span v-if="environment.busy && environment.state !== 'creating'" class="muted">（処理中）</span>
               </td>
               <td data-testid="env-app-count">{{ environment.app_count }}</td>
+              <td data-testid="env-production">{{ productionLabel(environment) }}</td>
               <td>
                 <div class="actions">
                   <v-btn
@@ -214,6 +249,15 @@ onBeforeUnmount(() => {
                   </v-btn>
                   <v-btn size="small" variant="outlined" :to="`/environments/${environment.id}`" data-testid="env-detail">
                     詳細
+                  </v-btn>
+                  <v-btn
+                    v-if="environment.production"
+                    size="small"
+                    variant="outlined"
+                    :to="`/environments/${environment.id}/production`"
+                    data-testid="env-production-link"
+                  >
+                    本番
                   </v-btn>
                   <v-btn
                     v-if="environment.state === 'running'"
