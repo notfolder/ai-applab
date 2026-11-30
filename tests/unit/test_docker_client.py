@@ -15,6 +15,7 @@ class FakeApi:
         self.container_info = {"State": {"Status": "running"}}
         self.exec_output = b"ok\n"
         self.exec_exit_code = 0
+        self.exec_chunks = []
 
     def _enter(self, method, *args, **kwargs):
         self.calls.append((method, args, kwargs))
@@ -64,9 +65,22 @@ class FakeApi:
         self._enter("exec_create", name, command, **kwargs)
         return {"Id": "exec-id-1"}
 
-    def exec_start(self, exec_id):
-        self._enter("exec_start", exec_id)
+    def exec_start(self, exec_id, **kwargs):
+        self._enter("exec_start", exec_id, **kwargs)
+        if kwargs.get("stream"):
+            return iter(self.exec_chunks)
         return self.exec_output
+
+    def _url(self, path, *args):
+        return "http+docker://localhost" + path.format(*args)
+
+    def _post_json(self, url, data=None):
+        self._enter("_post_json", url, data=data)
+        return {"response": url}
+
+    def _result(self, response, json=False):
+        self._enter("_result", response, json=json)
+        return {"Warnings": []}
 
     def exec_inspect(self, exec_id):
         self._enter("exec_inspect", exec_id)
@@ -291,3 +305,51 @@ def test_Dockerの操作の失敗は連携ライブラリの失敗として伝�
 def test_代役を渡さなければ使うときまでDockerに接続しない():
     DockerClient()
     DockerClient(base_url="unix:///var/run/none.sock")
+
+
+def test_標準出力のファイルへの書き出しは逐次書いて終了コードと標準エラー出力を返す(client, api, tmp_path):
+    api.exec_chunks = [(b"part-1", None), (None, b"warn: "), (b"part-2", b"slow\n"), (b"\x00\xff", None)]
+    api.exec_exit_code = 0
+    target = tmp_path / "incoming.tar"
+    result = client.exec_to_file(
+        "lab-env-1", ["git", "archive", "--format=tar", "a" * 40], str(target), user="node", workdir="/workspace"
+    )
+    assert target.read_bytes() == b"part-1part-2\x00\xff"
+    assert result == ExecResult(exit_code=0, output="warn: slow\n")
+    args, kwargs = api.call("exec_create")
+    assert args == ("lab-env-1", ["git", "archive", "--format=tar", "a" * 40])
+    assert kwargs["user"] == "node"
+    assert kwargs["workdir"] == "/workspace"
+    assert api.call("exec_start")[1] == {"stream": True, "demux": True}
+
+
+def test_標準出力のファイルへの書き出しは失敗の終了コードも返す(client, api, tmp_path):
+    api.exec_chunks = [(None, b"fatal: not a tree object\n")]
+    api.exec_exit_code = 128
+    result = client.exec_to_file("c", ["git", "archive"], str(tmp_path / "out.tar"))
+    assert result.exit_code == 128
+    assert "fatal" in result.output
+    assert api.call("exec_create")[1]["user"] == ""
+
+
+def test_標準出力のファイルへの書き出しの失敗は連携ライブラリの失敗として伝える(client, api, tmp_path):
+    api.errors["exec_create"] = APIError("boom")
+    with pytest.raises(DockerError):
+        client.exec_to_file("c", ["true"], str(tmp_path / "out"))
+    api.errors.clear()
+    with pytest.raises(DockerError):
+        client.exec_to_file("c", ["true"], str(tmp_path / "missing" / "out"))
+
+
+def test_上限の変更はスワップを含めた上限をメモリと同じにする(client, api):
+    client.update_container_resources("lab-prod-1", "3g", 2_000_000_000)
+    args, kwargs = api.call("_post_json")
+    assert args == ("http+docker://localhost/containers/lab-prod-1/update",)
+    assert kwargs["data"] == {"Memory": 3 * 1024**3, "MemorySwap": 3 * 1024**3, "NanoCpus": 2_000_000_000}
+    assert api.called("_result")
+
+
+def test_上限の変更の失敗は連携ライブラリの失敗として伝える(client, api):
+    api.errors["_post_json"] = APIError("Conflicting options")
+    with pytest.raises(DockerError):
+        client.update_container_resources("lab-prod-1", "2g", 1_000_000_000)

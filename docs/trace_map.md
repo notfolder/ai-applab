@@ -239,3 +239,8 @@
 | `DS-CL-MAIL-CLIENT` | `external/mail/src/mail_client.py::MailError` | 連携ライブラリの例外 |
 | `DS-CL-MAIL-CLIENT` | `external/mail/src/mail_client.py::MailServerSettings` | メールサーバーの設定 |
 | `DS-IF-MAIL-SEND-MESSAGE` | `external/mail/src/mail_client.py::MailClient.send_message` | 連携ライブラリの操作 |
+| `DS-IF-DOCKER-UPDATE-CONTAINER-RESOURCES` | `external/docker/src/docker_client.py::DockerClient.update_container_resources` | 連携ライブラリの操作 |
+| `DS-IF-DOCKER-EXEC-TO-FILE` | `external/docker/src/docker_client.py::DockerClient.exec_to_file` | 連携ライブラリの操作 |
+| `DS-MD-DOCKER-ENGINE-SOCKET` | `external/docker/src/docker_engine_socket.py` | Docker の生の接続の連携ライブラリ |
+| `DS-IF-DOCKER-OPEN-ENGINE-SOCKET` | `external/docker/src/docker_engine_socket.py::open_engine_socket` | 連携ライブラリの操作 |
+| `DS-IF-DOCKER-OPEN-ENGINE-SOCKET` | `external/docker/src/docker_engine_socket.py::EngineSocketError` | 連携ライブラリの例外 |

@@ -52,6 +52,15 @@
 | コンテナの中でのコマンドの実行 | `/containers/{id}/exec` | POST | 識別子、コマンド | 実行の結果 |
 | 保存領域の作成、削除 | `/volumes/create`、`/volumes/{name}` | POST、DELETE | 名前、種類とマウントの指定 | 成否 |
 | ネットワークの作成、削除 | `/networks/create`、`/networks/{id}` | POST、DELETE | 名前 | 成否 |
+| コンテナの上限の変更（本番環境の変更で足した） | `/containers/{id}/update` | POST | `Memory`、`MemorySwap`、`NanoCpus` | 警告の一覧。動いているコンテナのまま上限が変わる |
+| コンテナの中でのコマンドの実行と、標準出力のファイルへの書き出し（本番環境の変更で足した） | `/containers/{id}/exec`、`/exec/{id}/start`、`/exec/{id}/json` | POST、POST、GET | 識別子、コマンド、利用者、作業フォルダ | 標準出力と標準エラー出力の多重化された流れ（docker-py の `demux=True` で分ける）と、終了コード |
+| Docker Engine API の口への生の接続（本番環境の変更で足した） | unix ソケット | ― | ソケットの場所 | 読み書きの組。HTTP の要求と応答のバイト列をそのまま流す |
+
+本番環境の変更で足した操作の出典（確認日 2026-11-30）:
+
+- コンテナの上限の変更: Docker Engine API v1.47 の「Update a container」（https://docs.docker.com/reference/api/engine/version/v1.47/#tag/Container/operation/ContainerUpdate ）。docker-py の `APIClient.update_container` は `NanoCpus` を受け取らない（https://docker-py.readthedocs.io/en/stable/api.html#docker.api.container.ContainerApiMixin.update_container ）ので、同じエンドポイントに `NanoCpus` を含む本文を送る。作成のときに `NanoCpus` で上限を付けたコンテナを `CpuQuota` で変えると Docker が断るため
+- 標準出力のファイルへの書き出し: docker-py の `APIClient.exec_start(stream=True, demux=True)`（https://docker-py.readthedocs.io/en/stable/api.html#docker.api.exec_api.ExecApiMixin.exec_start ）
+- 生の接続: Python の標準ライブラリ `asyncio.open_unix_connection`（https://docs.python.org/3/library/asyncio-stream.html#asyncio.open_unix_connection ）
 
 ## 5. 連携先のデータ構造
 
