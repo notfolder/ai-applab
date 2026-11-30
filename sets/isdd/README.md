@@ -7,7 +7,7 @@
 |---|---|---|
 | GitHub の notfolder/isdd の、指定した版のタグの `skills/isdd-*` | `claude/skills/isdd-*/` | `~/.claude/skills/isdd-*/` |
 | `claude/CLAUDE.md`（日本語で応答する、isdd で進める、作業フォルダそのものを 1 つのアプリの Git リポジトリにし、2 つ目のアプリは別の環境で作る） | `claude/CLAUDE.md` | `~/.claude/CLAUDE.md` |
-| `first-prompt.md`（何から始めるかと Git リポジトリを利用者に質問させ、既存のリポジトリは作業フォルダに clone させる） | `first-prompt.md` | 環境を作ったときの最初の会話 |
+| `first-prompt.md`（何から始めるかと Git リポジトリを利用者に質問させ、既存のリポジトリは作業フォルダに clone させる。作業フォルダが既に Git リポジトリなら、リポジトリの質問を飛ばして `origin` を使わせる） | `first-prompt.md` | 環境を作ったときの最初の会話 |
 
 基盤はセットのリポジトリの `claude/` の中身と `first-prompt.md` だけを読む。作業フォルダには何も置かず、環境を作った直後の作業フォルダは空になる（既存のリポジトリを作業フォルダに clone できるようにするため）。
 
