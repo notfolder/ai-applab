@@ -1,6 +1,6 @@
 # AI アプリ開発環境の払い出し基盤
 
-非 IT 部門の社員が、ブラウザだけで自分用の AI 開発環境（claudecodeui と Claude Code）を作り、作ったアプリを部門の人に URL で使ってもらうための基盤です。要件は `docs/requirements.md`、設計は `docs/detail_design.md` にあります。
+非 IT 部門の社員が、ブラウザだけで自分用の AI 開発環境（claudecodeui と Claude Code）を作り、作ったアプリを、確かめた版だけ本番環境に出して部門の人に URL で使ってもらうための基盤です。要件は `docs/requirements.md`、設計は `docs/detail_design.md` にあります。
 
 ```mermaid
 flowchart LR
@@ -8,14 +8,19 @@ flowchart LR
     PC[利用者の PC] --> SM[SMB サーバー]
     CD --> PF[基盤]
     CD --> EN[利用者ごとの環境]
+    CD --> PR[環境ごとの本番環境]
     PF --> DK[サーバーの Docker]
     DK --> EN
+    DK --> PR
+    EN -->|docker --context prod| PF
+    PF -->|通知のメール| ML[社内のメール中継サーバー]
 ```
 
 ## 必要なもの
 
 - Docker と docker compose（本番は Linux サーバー、開発は Mac の OrbStack）
-- サーバーの空きポート: 基盤の画面用（既定 8080）、公開アプリ用（既定 20000〜20099）、環境の画面用（既定 21000〜21299）、SMB 用（既定 445）
+- サーバーの空きポート: 基盤の画面用（既定 8080）、公開アプリ用（既定 20000〜20999。環境と本番環境で共通）、環境の画面用（既定 21000〜21299）、SMB 用（既定 445）。本番の調査の中継のポート 2375 はサーバーに公開しない
+- 社内のメール中継サーバー（ポート 587、STARTTLS、送信専用のアカウント）。本番環境の監視の知らせを持ち主に送る
 
 ## 起動方法
 
@@ -29,6 +34,8 @@ flowchart LR
 
    本番では、`BIND_ADDRESS` に社内ネットワーク側のアドレス、`TLS_CERT_FILE` と `TLS_KEY_FILE` に HTTPS の証明書と秘密鍵のファイルを書く（書くと、すべてのポートが HTTPS になる）。NAS を使うときは `NAS_HOST`、`NAS_SHARE`、`NAS_USERNAME`、`NAS_PASSWORD`、`NAS_APP_FOLDER` を書く。
 
+   本番では、通知のメールのために、社内のメール中継サーバーの設定も書く（下の「通知のメールの設定と確認」）。開発用の Mac では空のままでよい（通知は送れず、本番環境の詳細画面に「通知のメールを送れませんでした」が出る）。
+
 2. 設定ファイルを書く。`config/settings.example.yaml` を `config/settings.yaml` に複製し、セットの一覧や上限を書く（書かなければ既定値で動く）。
 
 3. 起動する。
@@ -37,7 +44,7 @@ flowchart LR
    docker compose up -d
    ```
 
-   初回は、環境のイメージ（claudecodeui、Claude Code、Docker、Git の道具）を作るので 5〜10 分かかる。`caddy`、`applab`（基盤）、`samba` の 3 つが動き続け、`environment-image` は環境のイメージを作るとすぐ終わる。サーバーを再起動すると、Docker が 3 つのサービスと、稼働中だった環境を自動で起動する。
+   初回は、環境のイメージ（claudecodeui、Claude Code、Docker、Git の道具）と本番環境のイメージ（Docker と docker compose だけ）を作るので 5〜15 分かかる。`caddy`、`applab`（基盤）、`samba` の 3 つが動き続け、`environment-image` と `production-image` はイメージを作るとすぐ終わる。サーバーを再起動すると、Docker が 3 つのサービスと、稼働中だった環境と本番環境を自動で起動する。
 
 4. ブラウザで `http://<PUBLIC_HOST>:8080/`（証明書を設定したら `https://`）を開く。
 
@@ -57,16 +64,53 @@ flowchart LR
 5. 環境の中の AI に頼めば、AI が `applab` コマンドで、持ち主が画面でできる操作（公開アプリの登録と取り下げ、開ける人と SMB 共有の権限の指定、環境の作成・停止・再開・削除、NAS のマウント、接続設定とパスワードの変更、管理者なら利用者の管理）を、持ち主の立場で基盤に頼む。使い方は環境の中の共通のスキル `platform-settings` にあり、`applab` を引数なしで実行しても表示される。
    - キー、アクセストークン、パスワードは、会話やコマンドの引数に書かず、アプリの Git リポジトリの最上位の `.env`（通常は作業フォルダ `/workspace` の直下の `.env`）に書き、`.gitignore` に `.env` を足す。変数の名前は `APPLAB_AI_KEY`、`APPLAB_GIT_TOKEN`、`APPLAB_CURRENT_PASSWORD`、`APPLAB_NEW_PASSWORD`、`APPLAB_TEMP_PASSWORD`。`.env` は SMB 共有には出ない。
    - 1 つの環境では 1 つのアプリだけを作り、作業フォルダ（`/workspace`）そのものをアプリの Git リポジトリにする。2 つ目のアプリは別の環境で作る。
+6. NAS のマウントは、環境の詳細画面からも頼める（環境が作り直される）。
+
+## 本番環境の使い方
+
+環境（開発兼検証環境）で直して確かめた版だけを、部門の人が使う本番環境に出す。本番環境は環境 1 つにつき 1 つまでで、入れ子の Docker と docker compose だけを持つ（claudecodeui、AI、Git の道具、作業フォルダは無い）。
+
+1. 作る: 環境の詳細画面の「本番環境を作る」か、環境の中で `applab prod create`。持ち主の接続設定にメールアドレス（通知のメールの宛先）が要る。
+2. 準備: アプリの compose のファイルを作業フォルダの直下に既定の名前（`compose.yaml` など）で置き、本番で要る項目の名前を `.env.example` に書く。本番の公開アプリを登録する（本番環境の詳細画面か `applab app add <名前> <ポート番号> --prod`）。本番の調整値は `applab prod env set <名前> <値>`、本番の秘密は作業フォルダの `.env` に `APPLAB_PROD_<名前>` を書いて `applab prod env secret <名前>` で置く。
+3. リリース: コミットしてから、本番環境の詳細画面の「リリース」か `applab prod release [--commit <コミット>]`。基盤が指定のコミットの中身を本番環境に置いて `docker compose up -d --build` で起動し、起動を待つ時間（既定 2 分）のあいだに本番の公開アプリが応答するかを確かめる。応答しなければ自動で前の版に戻す。本番のデータ（名前付きのボリューム）はリリースでも前の版に戻すでも残る。
+4. 調べる: 環境の中の AI が `docker --context prod ps`、`logs`、`stats`、`exec` などで本番環境の Docker を調べる（基盤の本番の調査の中継を通る）。止める、消す、作るは断られ、`applab prod restart`、`stop`、`rollback` で頼む。中継を通した操作は記録され、`applab prod audit` と本番環境の詳細画面で見られる。
+5. 監視: 基盤が 1 分ごとに本番の公開アプリへ接続を試し、3 回続けて失敗したら「止まりました」、戻ったら「戻りました」のメールを持ち主に送る。起動しなかったリリースと本番の .env の変更の知らせもメールで届く。
+6. 持ち主の変更: 管理者が、利用者の管理画面の「環境」から、環境（と本番環境）の持ち主を別の利用者に変えられる。作業フォルダの `.env` の `APPLAB_` で始まる行は消える。
 
 ## 設定の変更
 
 | 変えるもの | 書き換えるファイル | 反映のコマンド |
 |---|---|---|
 | セットの一覧、基盤からの連絡、環境の数の上限、環境 1 つのメモリと CPU の上限、公開アプリの数の上限、権限の扱いの既定 | `config/settings.yaml` | `docker compose restart applab` |
-| ホスト名、ポートの範囲、公開するアドレス、HTTPS の証明書、NAS の接続先、セットのリポジトリのアクセストークン | `.env` | `docker compose up -d` |
+| 本番環境のメモリと CPU の上限の既定値と最大値 | `config/settings.yaml` | `docker compose restart applab` |
+| ホスト名、ポートの範囲、公開するアドレス、HTTPS の証明書、NAS の接続先、セットのリポジトリのアクセストークン、本番環境用のアドレスの範囲、社内のメール中継サーバーの設定 | `.env` | `docker compose up -d` |
 
 - セットは、Git リポジトリの `claude/`（環境の利用者の `~/.claude/` へ）と `first-prompt.md`（最初の指示文）を、環境を作るときに 1 度だけ取り込む。作業フォルダには何も置かず、環境を作った直後の作業フォルダは空になる。
 - isdd のセットは `sets/isdd/publish.sh` で組み立てる（`sets/isdd/README.md`）。
+
+## 通知のメールの設定と確認
+
+本番の Linux サーバーで基盤を動かし始めるときに、サーバーを管理する人が行う。
+
+1. `.env` に社内のメール中継サーバーの設定を書く。
+
+   | 名前 | 内容 |
+   |---|---|
+   | `SMTP_HOST` | メールサーバーのホスト名 |
+   | `SMTP_PORT` | ポート番号（既定 587） |
+   | `SMTP_USERNAME`、`SMTP_PASSWORD` | 送信専用のアカウント |
+   | `MAIL_FROM` | 送信元のアドレス |
+   | `SMTP_CA_FILE` | STARTTLS の証明書を確かめる発行元のファイル（サーバーの中のパス。空ならシステムの既定の証明書） |
+
+   この設定は基盤のコンテナにだけ渡り、環境と本番環境には渡らない。`SMTP_TLS_VERIFY` は E2E のテストだけで `false` にする（本番では書かない）。
+
+2. `docker compose up -d` で反映し、自分のメールアドレスに確認のメールを送る。
+
+   ```
+   docker compose exec applab python -m applab.cli send-test-mail <自分のメールアドレス>
+   ```
+
+   「送りました」と出て、件名「[applab] 通知のメールの確認」のメールが届けばよい。送れなければ、メールサーバーの応答か例外の内容が出る。証明書を確かめられないと出たら、社内の証明書の発行元のファイルを `SMTP_CA_FILE` に設定して、もう一度 `docker compose up -d` と確認を行う。
 
 ### AI でセットを作る
 
@@ -112,10 +156,18 @@ docker compose exec applab python -m applab.cli delete <持ち主のユーザー
 | 環境が「作成中」のまま変わらない | `docker compose restart applab` を実行する。作成中のままの環境はエラーになるので、削除して作り直す |
 | 画面が開かない | `docker compose ps` で 3 つのサービスを確かめ、止まっていれば `docker compose up -d` を実行する |
 | この Mac で、環境から NAS に届かない | macOS の「ローカルネットワーク」で OrbStack の許可を切り替える |
+| 本番のアプリが止まった（持ち主に「止まりました」のメール。本番環境の詳細画面の監視が「止まっている」） | 持ち主が AI に `docker --context prod` で調べてもらい、`applab prod restart` か `applab prod rollback --yes`、本番の調整値か上限の変更、開発兼検証環境で直してリリースし直す。「戻りました」のメールが届き、監視が「動いている」になれば復旧 |
+| リリースが起動しなかった（「起動しなかったので前の版に戻しました」か「起動しませんでした」のメール） | 持ち主が開発兼検証環境で直してリリースし直す。本番環境の状態が稼働中、監視が「動いている」になれば復旧 |
+| 社内のメールサーバーに送れない（本番環境の詳細画面に「通知のメールを送れませんでした」。基盤のエラーログ） | サーバーを管理する人が、`.env` のメールの設定とメールサーバーを確かめ、`send-test-mail` で送れることを確かめる。次の通知が届けば知らせが消える |
+| 本番環境の詳細画面に「Docker を起動できませんでした」 | 持ち主が本番環境を停止して再開する。直らなければ、サーバーを管理する人が `docker logs <プロジェクト名>-prod-<本番環境の番号>` を見る |
+| 本番環境が「起動しませんでした」のまま | 持ち主が、直した版をリリースするか、本番の .env を直すか、再起動する |
+| 本番環境のディスクが足りない（リリースや本番のアプリの書き込みの失敗。サーバーの空き容量） | 持ち主が `docker --context prod system df` で使用量を調べ、不要な本番環境を削除する。イメージの片付けは、サーバーを管理する人が `docker exec <プロジェクト名>-prod-<本番環境の番号> docker image prune` を実行する |
 
 ## バックアップ
 
-基盤にバックアップの機能は無い。サーバーの運用で、4 つの保存領域（`<プロジェクト名>-data`、`-workspaces`、`-env-state`、`-samba-state`）を複製する。
+基盤にバックアップの機能は無い。サーバーの運用で、5 つの保存領域（`<プロジェクト名>-data`、`-workspaces`、`-env-state`、`-samba-state`、`-prod-state`）を複製する。`-prod-state` は本番環境の保存領域で、本番のデータ（入れ子の Docker の名前付きのボリューム）を含む。
+
+- 本番環境を止めずに複製すると、入れ子の Docker の DB のファイルが途中の状態で写ることがある。DB を使うアプリは、自分のダンプ（例: `pg_dump` の出力）を定期的に名前付きのボリュームに書くようにする（持ち主が AI に頼んで作る）。復旧のときは、そのダンプから戻す。
 
 ## テストの実行方法
 
@@ -127,7 +179,7 @@ docker compose --profile test run --rm unit pytest tests
 
 `.env` が無い場所では、E2E 用の値を使って `docker compose -p applab-e2e --env-file e2e/env.mock --profile test run --rm unit pytest tests` と実行できる。
 
-E2E テスト（mock モード。模擬の AI サーバーと模擬の Git サーバーを使い、NAS を使うシナリオは選ばない）:
+E2E テスト（mock モード。模擬の AI サーバー、模擬の Git サーバー、テスト用のメールサーバー（Mailpit）を使い、NAS を使うシナリオは選ばない）:
 
 ```
 docker compose -p applab-e2e --env-file e2e/env.mock --profile mock run --rm e2e pytest e2e -m "not real_only" --junitxml=e2e/results/e2e.xml
@@ -139,7 +191,9 @@ E2E テスト（real モード。手動で実行する。`.env` の NAS の検�
 docker compose -p applab-e2e --env-file .env --env-file e2e/env.real --profile real run --rm e2e pytest e2e --junitxml=e2e/results/e2e.xml
 ```
 
-- E2E は、本番と同じ compose の定義を、別のプロジェクト名（`applab-e2e`）、別のポート、別の保存領域で起動する。始めと終わりに、テスト用の基盤のデータと環境をすべて消す。
+- E2E は、本番と同じ compose の定義を、別のプロジェクト名（`applab-e2e`）、別のポート、別の保存領域で起動する。始めと終わりに、テスト用の基盤のデータと環境と本番環境をすべて消す。
+- どちらのモードでも、通知のメールはテスト用のメールサーバー（Mailpit。サービス `mailpit`）に送り、テストが Mailpit の API で確かめる。`e2e/env.real` は `.env` の社内のメールサーバーの設定を上書きする。
+- 監視とメール、自動で前の版に戻すのシナリオは、要件の待ち時間をそのまま待つので、mock モードの全件は 60〜85 分かかる。
 - real モードの前に、`.env` に次を書く。
   - `NAS_APP_FOLDER`: NAS の検証用フォルダ。テストは、その下にテストごとの名前のフォルダを作り、終わりに消す。
   - `E2E_SET_REPOSITORY_URL`: セットのリポジトリ。テストが新しい版を push できること。セットのリポジトリが決まるまでは、この Mac の中で本物の Git リポジトリを配信するコンテナを使う（`external/skill-set-repository/local/README.md`）。
