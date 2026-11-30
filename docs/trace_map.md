@@ -264,3 +264,11 @@
 | `DS-FN-SNAPSHOT-PRODUCTION-DOTENV` | `src/applab/services/production_dotenv.py::ProductionDotenvService.restore_snapshot` | 関数（写しへの戻し） |
 | `DS-FN-WRITE-PRODUCTION-DOTENV-FILE` | `src/applab/services/production_dotenv.py::ProductionDotenvService.write_file` | 関数 |
 | `DS-SC-PRODUCTION-DOTENV-FILE` | `src/applab/services/production_dotenv.py::render_dotenv` | 本番環境に置く `.env` のファイルの形式 |
+| `DS-MD-RELEASE-MANAGER` | `src/applab/services/releases.py` | リリースの中身の取り出しと、本番環境の中の docker compose |
+| `DS-CL-RELEASE-MANAGER` | `src/applab/services/releases.py::ReleaseManager` | クラス |
+| `DS-CL-RELEASE-MANAGER` | `src/applab/services/releases.py::ReleaseCheck` | リリースの前の確かめの結果を運ぶデータクラス |
+| `DS-CL-RELEASE-MANAGER` | `src/applab/services/releases.py::ReleaseError` | リリースの中身の失敗の例外 |
+| `DS-FN-CHECK-RELEASE-SOURCE` | `src/applab/services/releases.py::ReleaseManager.check_release_source` | 関数 |
+| `DS-FN-CHECK-RELEASE-SOURCE` | `src/applab/services/releases.py::parse_env_example_names` | `.env.example` の項目の名前の取り出し |
+| `DS-FN-PLACE-RELEASE-CONTENT` | `src/applab/services/releases.py::ReleaseManager.place_release_content` | 関数 |
+| `DS-FN-RUN-COMPOSE-IN-PRODUCTION` | `src/applab/services/releases.py::ReleaseManager.run_compose` | 関数 |
