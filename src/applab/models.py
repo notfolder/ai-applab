@@ -70,6 +70,7 @@ class Environment(Base):
     warning_first_conversation: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     warning_nas: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     warning_docker: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    warning_project: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     screen_port: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
     subnet_index: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
     internal_token: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
