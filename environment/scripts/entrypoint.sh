@@ -1,5 +1,6 @@
 #!/bin/bash
-# 環境の起動スクリプト。コンテナの起動のたびに、Git の設定、入れ子の Docker の起動、claudecodeui の起動を順に行う。
+# 環境の起動スクリプト。コンテナの起動のたびに、Git の設定、入れ子の Docker の起動、
+# 本番の調査の中継を指す Docker のコンテキスト prod の用意、claudecodeui の起動を順に行う。
 set -u
 
 NODE_HOME=/home/node
@@ -75,6 +76,31 @@ start_nested_docker() {
   echo "$result" > "$STATUS_DIR/docker-status"
 }
 
+# --- 2-2. 本番の調査の中継を指す Docker のコンテキスト prod（失敗しても先へ進む） ---
+# Docker の CLI の設定の HttpHeaders に環境の合言葉を書き（ほかの項目は残す）、
+# コンテキスト prod を中継の URL で作るか直す。既定のコンテキストは変えない。
+configure_production_context() {
+  [ -n "${APPLAB_RELAY_URL:-}" ] && [ -n "${APPLAB_ENV_TOKEN:-}" ] || return 0
+  local dir="$NODE_HOME/.docker"
+  local file="$dir/config.json"
+  as_node mkdir -p "$dir" || return 1
+  local current='{}'
+  if [ -s "$file" ] && jq -e 'type == "object"' "$file" > /dev/null 2>&1; then
+    current="$(cat "$file")"
+  fi
+  printf '%s' "$current" | jq --arg token "$APPLAB_ENV_TOKEN" \
+    '.HttpHeaders = ((if (.HttpHeaders | type) == "object" then .HttpHeaders else {} end) + {"X-Applab-Env-Token": $token})' \
+    > "$file.tmp" || return 1
+  mv "$file.tmp" "$file"
+  chown node:node "$file"
+  chmod 600 "$file"
+  if as_node docker context inspect prod > /dev/null 2>&1; then
+    as_node docker context update prod --docker "host=$APPLAB_RELAY_URL" > /dev/null
+  else
+    as_node docker context create prod --docker "host=$APPLAB_RELAY_URL" > /dev/null
+  fi
+}
+
 # --- 0. 環境専用のネットワークの外からの新しい接続を受け付けない ---
 # Docker ネットワークどうしの通信を止めない実行環境（Mac の OrbStack など）でも、
 # ほかの利用者の環境から、この環境と公開アプリに直接は届かないようにする。
@@ -100,6 +126,7 @@ for line in open("/proc/net/route"):
 restrict_inbound || echo "受信の制限を設定できませんでした" >&2
 configure_git
 start_nested_docker
+configure_production_context || echo "Docker のコンテキスト prod を用意できませんでした" >&2
 
 # --- 3. 環境の利用者で claudecodeui をポート 3001 で起動する。開けるフォルダは作業フォルダに限る ---
 cd /workspace
