@@ -308,3 +308,7 @@
 | `DS-FN-HANDLE-RELAY-CONNECTION` | `src/applab/services/relay.py::RelayServer.handle_connection` | 関数 |
 | `DS-SC-RELAY-ALLOWED-OPERATIONS` | `src/applab/services/relay.py::RelayPolicy.classify_request` | 中継で許す操作の表（モジュールの ALLOWED_OPERATIONS） |
 | `DS-IF-PRODUCTION-DOCKER-RELAY` | `src/applab/services/relay.py::RelayServer.handle_connection` | 中継のインターフェース（環境の中の docker --context prod） |
+| `DS-MD-PRODUCTION-MONITOR` | `src/applab/services/monitoring.py` | 監視 |
+| `DS-CL-PRODUCTION-MONITOR` | `src/applab/services/monitoring.py::ProductionMonitor` | クラス |
+| `DS-FN-EVALUATE-MONITORING-ROUND` | `src/applab/services/monitoring.py::ProductionMonitor.evaluate_monitoring_round` | 関数 |
+| `DS-BT-PRODUCTION-MONITORING` | `src/applab/services/monitoring.py::ProductionMonitor.start` | バッチ（60 秒ごとの監視と、90 日を過ぎた中継の記録の削除） |
