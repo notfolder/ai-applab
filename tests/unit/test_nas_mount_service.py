@@ -120,3 +120,76 @@ def test_環境が稼働中でなければマウントを記録しない(platfor
         platform.services.nas_mounts.add_mount(environment_id, "team", "/mnt/nas/team", False)
     assert caught.value.status == 409
     assert platform.services.nas_mounts.list_mounts(environment_id) == []
+
+
+class FakeProductions:
+    def __init__(self, platform):
+        self.platform = platform
+        self.calls = []
+        self.error = None
+
+    def recreate_for_nas(self, production_id, change):
+        from applab.database import session_scope
+
+        if self.error is not None:
+            raise self.error
+        with session_scope(self.platform.services.sessions) as db:
+            obsolete = change(db)
+        self.calls.append((production_id, list(obsolete)))
+
+
+@pytest.fixture
+def production(platform):
+    from applab.database import session_scope
+    from applab.models import ProductionEnvironment
+    from applab.services.nas_mounts import NasMountService
+
+    owner = platform.add_user("taro")
+    env = platform.create_environment(owner)
+    with session_scope(platform.services.sessions) as db:
+        row = ProductionEnvironment(environment_id=env, state="running", memory_gb=2, cpus=1, subnet_index=0)
+        db.add(row)
+        db.flush()
+        production_id = row.id
+    productions = FakeProductions(platform)
+    service = NasMountService(platform.services.sessions, platform.settings, platform.services.environments, productions)
+    return platform, service, productions, env, production_id
+
+
+def test_本番環境のNASのマウントは本番環境の作り直しを頼む(production):
+    platform, service, productions, env, production_id = production
+    service.add_mount(env, "team", "/mnt/nas/team", True, production_id=production_id)
+    assert productions.calls == [(production_id, [])]
+    assert service.list_mounts(env, production_id) == [{"nas_path": "team", "target_path": "/mnt/nas/team", "read_only": True}]
+    assert service.list_mounts(env) == []
+    service.remove_mount(env, "/mnt/nas/team", production_id=production_id)
+    assert productions.calls[-1] == (production_id, [f"applab-prod-{production_id}-nas-1"])
+    assert service.list_mounts(env, production_id) == []
+
+
+def test_本番環境のNASのマウントも同じ規則(production):
+    platform, service, productions, env, production_id = production
+    with pytest.raises(DomainError) as caught:
+        service.add_mount(env, "../x", "/mnt/nas/team", production_id=production_id)
+    assert caught.value.message == OUTSIDE
+    with pytest.raises(DomainError) as caught:
+        service.add_mount(env, "team", "/srv/team", production_id=production_id)
+    assert caught.value.message == BAD_TARGET
+    for index in range(5):
+        service.add_mount(env, f"t{index}", f"/mnt/nas/t{index}", production_id=production_id)
+    with pytest.raises(DomainError) as caught:
+        service.add_mount(env, "t9", "/mnt/nas/t0", production_id=production_id)
+    assert caught.value.message == "そのマウント先は使われています"
+    with pytest.raises(DomainError) as caught:
+        service.add_mount(env, "t9", "/mnt/nas/t9", production_id=production_id)
+    assert caught.value.message == "マウントは 5 件までです"
+    # 環境と本番環境は別に数える
+    service.add_mount(env, "t0", "/mnt/nas/t0")
+
+
+def test_本番環境が稼働中でなければ作り直しの断りをそのまま伝える(production):
+    platform, service, productions, env, production_id = production
+    productions.error = DomainError("busy", "ほかの操作を実行中です", None, 409)
+    with pytest.raises(DomainError) as caught:
+        service.add_mount(env, "team", "/mnt/nas/team", production_id=production_id)
+    assert caught.value.status == 409

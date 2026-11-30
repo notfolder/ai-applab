@@ -110,7 +110,7 @@
 | `DS-FN-CHECK-SET-UPDATE` | `src/applab/services/skill_sets.py::SkillSetService.check_set_update` | 関数 |
 | `DS-FN-ALLOCATE-PUBLIC-PORT` | `src/applab/services/published_apps.py::PublishedAppService.allocate_public_port` | 関数 |
 | `DS-FN-VALIDATE-NAS-MOUNT` | `src/applab/services/nas_mounts.py::NasMountService.validate_nas_mount` | 関数 |
-| `DS-FN-DECIDE-APP-ACCESS` | `src/applab/services/gate.py::GateService.decide_app_access` | 関数 |
+| `DS-FN-DECIDE-APP-ACCESS-WITH-PRODUCTION` | `src/applab/services/gate.py::GateService.decide_app_access` | 関数 |
 | `DS-FN-DECIDE-ENVIRONMENT-ACCESS` | `src/applab/services/gate.py::GateService.decide_environment_access` | 関数 |
 | `DS-FN-ISSUE-IDENTITY-TOKEN` | `src/applab/security.py::IdentitySigner.issue_identity_token` | 関数 |
 | `DS-FN-ENSURE-INITIAL-ADMIN` | `src/applab/services/users.py::UserService.ensure_initial_admin` | 関数 |

@@ -1,4 +1,4 @@
-"""関門の判定。公開アプリと環境の画面への通信を通してよいかを判定する。"""
+"""関門の判定。環境と本番環境の公開アプリと、環境の画面への通信を通してよいかを判定する。"""
 
 import logging
 from dataclasses import dataclass, field
@@ -18,6 +18,8 @@ from applab.security import IDENTITY_HEADER, IdentitySigner, SessionManager
 logger = logging.getLogger("applab.gate")
 
 UPSTREAM_HEADER = "X-Applab-Upstream"
+# 本番の公開アプリを通してよい本番環境の状態
+PRODUCTION_SERVING_STATES = ("running", "releasing", "rolling_back", "changing", "startup_failed")
 ENTERED_SECONDS = 60 * 60
 
 
@@ -42,7 +44,7 @@ class GateDecision:
 
 
 class GateService:
-    """公開アプリと環境の画面への通信を通してよいかを判定する。"""
+    """環境と本番環境の公開アプリと、環境の画面への通信を通してよいかを判定する。"""
 
     def __init__(
         self,
@@ -82,7 +84,10 @@ class GateService:
         return user if user is not None and user.is_active else None
 
     def decide_app_access(self, port: int, cookie: Optional[str], uri: str = "/") -> GateDecision:
-        """公開アプリへの通信を通してよいかを判定する。
+        """公開アプリ（環境か本番環境）への通信を通してよいかを判定する。
+
+        本番環境の公開アプリは、送り先を本番環境のコンテナの名前と中のポート番号にし、本番環境の状態が
+        稼働中、リリース中、前の版に戻し中、変更中、起動しませんでしたのどれかでなければ 503 にする。
 
         Args:
             port: Caddy が通信を受けたポート番号。
@@ -102,10 +107,15 @@ class GateService:
             if app.visibility != "all" and db.get(AppViewer, (app.id, user.id)) is None:
                 logger.info("権限の無い操作を断りました: 利用者 %d、公開アプリ %d", user.id, app.id)
                 return GateDecision(403, "このアプリを開く権限がありません")
-            environment = app.environment
-            if environment.state != "running":
-                return GateDecision(503, "アプリは現在動いていません")
-            upstream = f"{self._settings.environment_container(environment.id)}:{app.internal_port}"
+            if app.production is not None:
+                if app.production.state not in PRODUCTION_SERVING_STATES:
+                    return GateDecision(503, "アプリは現在動いていません")
+                upstream = f"{self._settings.production_container(app.production.id)}:{app.internal_port}"
+            else:
+                environment = app.environment
+                if environment is None or environment.state != "running":
+                    return GateDecision(503, "アプリは現在動いていません")
+                upstream = f"{self._settings.environment_container(environment.id)}:{app.internal_port}"
             token = self._signer.issue_identity_token(user.username, user.display_name, app.name)
             return GateDecision(200, "", {UPSTREAM_HEADER: upstream, IDENTITY_HEADER: token})
 
