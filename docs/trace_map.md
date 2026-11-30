@@ -135,6 +135,7 @@
 | `DS-IF-CCUI-START-CONVERSATION` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.start_conversation` | 連携ライブラリの操作 |
 | `DS-IF-CCUI-GET-USER-PREFERENCES` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.get_user_preferences` | 連携ライブラリの操作 |
 | `DS-IF-CCUI-UPDATE-USER-PREFERENCES` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.update_user_preferences` | 連携ライブラリの操作 |
+| `DS-IF-CCUI-CREATE-PROJECT` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.create_project` | 連携ライブラリの操作 |
 | `DS-IF-GIT-CLONE-SHALLOW` | `external/skill-set-repository/src/git_repository_client.py::GitRepositoryClient.clone_shallow` | 連携ライブラリの操作 |
 | `DS-IF-GIT-LS-REMOTE` | `external/skill-set-repository/src/git_repository_client.py::GitRepositoryClient.ls_remote` | 連携ライブラリの操作 |
 | `DS-IF-NAS-CREATE-VOLUME` | `external/nas/src/nas_volume_client.py::NasVolumeClient.create_volume` | 連携ライブラリの操作 |

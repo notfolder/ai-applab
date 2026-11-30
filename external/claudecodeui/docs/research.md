@@ -67,7 +67,7 @@
 | ログイン | `/api/auth/login` | POST | ユーザー名、パスワード | 画面のトークン（有効期間 7 日） |
 | API キーの作成 | `/api/settings/api-keys` | POST | キーの名前。画面のトークンを `Authorization` ヘッダーで送る | 作った API キー |
 | 初回の案内の完了 | `/api/user/complete-onboarding` | POST | なし。画面のトークンを `Authorization` ヘッダーで送る | 成功したか |
-| プロジェクトの作成 | `/api/projects/create-project` | POST | フォルダの場所（`path`）、表示の名前（`customName`）。画面のトークンを `Authorization` ヘッダーで送る | 成功したか、登録したプロジェクト（識別子、場所、表示の名前） |
+| プロジェクトの作成 | `/api/projects/create-project` | POST | フォルダの場所（`path`）、表示の名前（`customName`）。画面のトークンを `Authorization` ヘッダーで送る | 成功したか（`success`）、登録したプロジェクト（`project`。識別子 `projectId`、場所 `path`、表示の名前 `displayName`）。同じ場所が既に登録されていると 409 を返す |
 
 ## 5. 連携先のデータ構造
 
