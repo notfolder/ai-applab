@@ -387,3 +387,8 @@
 | `DS-FN-MATCH-GIT-HOST` | `src/applab/services/git_remote.py::match_git_host` | 関数 |
 | `DS-FN-BUILD-GIT-TOKEN-ENVIRONMENT` | `src/applab/services/git_remote.py::build_git_token_environment` | 関数 |
 | `DS-FN-DESCRIBE-CLONE-FAILURE` | `src/applab/services/git_remote.py::describe_clone_failure` | 関数 |
+| `DS-MD-APP-FOLDER` | `src/applab/services/app_folder.py` | 作業フォルダと worktree のフォルダの場所と、作業フォルダの `git` の実行 |
+| `DS-CL-APP-FOLDER` | `src/applab/services/app_folder.py::AppFolder` | クラス |
+| `DS-FN-RUN-GIT-IN-APP-FOLDER` | `src/applab/services/app_folder.py::AppFolder.run_git` | 関数 |
+| `DS-FN-REQUIRE-APP-FOLDER-REPOSITORY` | `src/applab/services/app_folder.py::AppFolder.require_repository` | 関数 |
+| `DS-SC-ENVIRONMENT-STORAGE-WITH-APP-FOLDER` | `src/applab/services/app_folder.py::AppFolder.host_app_dir` | 環境のデータの置き場所（作業フォルダの保存領域の `環境の番号/app` と `環境の番号/worktrees`） |
