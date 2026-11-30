@@ -278,3 +278,20 @@
 | `DS-FN-RUN-PRODUCTION-PROVISIONING` | `src/applab/services/production_provisioner.py::ProductionProvisioner.run_provisioning` | 関数 |
 | `DS-FN-BUILD-PRODUCTION-CONTAINER-SPEC` | `src/applab/services/production_provisioner.py::ProductionProvisioner.build_container_spec` | 関数 |
 | `DS-SC-PRODUCTION-STORAGE` | `src/applab/services/production_provisioner.py::ProductionProvisioner.prepare_storage` | 本番環境のデータの置き場所（保存領域の中のフォルダの構成） |
+| `DS-MD-PRODUCTION-SERVICE` | `src/applab/services/production.py` | 本番環境の状態と操作 |
+| `DS-CL-PRODUCTION-SERVICE` | `src/applab/services/production.py::ProductionService` | クラス |
+| `DS-FN-CREATE-PRODUCTION` | `src/applab/services/production.py::ProductionService.create_production` | 関数 |
+| `DS-FN-RELEASE-PRODUCTION` | `src/applab/services/production.py::ProductionService.release_production` | 関数 |
+| `DS-FN-ROLLBACK-PRODUCTION` | `src/applab/services/production.py::ProductionService.rollback_production` | 関数 |
+| `DS-FN-RUN-PRODUCTION-CHANGE` | `src/applab/services/production.py::ProductionService.set_dotenv_item` | 関数（本番の .env の変更） |
+| `DS-FN-RUN-PRODUCTION-CHANGE` | `src/applab/services/production.py::ProductionService.delete_dotenv_item` | 関数（本番の .env の削除） |
+| `DS-FN-RUN-PRODUCTION-CHANGE` | `src/applab/services/production.py::ProductionService.set_limits` | 関数（上限の変更） |
+| `DS-FN-RUN-PRODUCTION-CHANGE` | `src/applab/services/production.py::ProductionService.restart_production` | 関数（再起動） |
+| `DS-FN-RUN-PRODUCTION-CHANGE` | `src/applab/services/production.py::ProductionService.recreate_for_nas` | 関数（NAS のマウントによる作り直し） |
+| `DS-FN-STOP-PRODUCTION` | `src/applab/services/production.py::ProductionService.stop_production` | 関数 |
+| `DS-FN-RESUME-PRODUCTION` | `src/applab/services/production.py::ProductionService.resume_production` | 関数 |
+| `DS-FN-DELETE-PRODUCTION` | `src/applab/services/production.py::ProductionService.delete_production` | 関数 |
+| `DS-FN-STOP-PRODUCTIONS-OF-USER` | `src/applab/services/production.py::ProductionService.stop_productions_of_user` | 関数 |
+| `DS-FN-BEGIN-PRODUCTION-OPERATION` | `src/applab/services/production.py::ProductionService.begin_production_operation` | 関数 |
+| `DS-FN-FINISH-WITH-STARTUP-CHECK` | `src/applab/services/production.py::ProductionService.finish_with_startup_check` | 関数 |
+| `DS-FN-RECONCILE-PRODUCTIONS-ON-STARTUP` | `src/applab/services/production.py::ProductionService.reconcile_productions_on_startup` | 関数 |
