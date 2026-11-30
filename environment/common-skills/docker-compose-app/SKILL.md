@@ -51,7 +51,22 @@ services:
 ## データの置き場所
 
 - 残したいデータは、名前付きのボリュームか、作業フォルダ（`/workspace`）の下に置く。
+- 本番環境に出すアプリでは、本番のデータ（DB のファイルなど）は名前付きのボリュームに置く。リリースで置き換わるのはアプリの中身のフォルダだけで、名前付きのボリュームは版をまたいで残る。作業フォルダの下のファイルは本番環境には無い。
 - NAS のフォルダを使うときは、先に `applab nas add <NAS 側のフォルダ> /mnt/nas/<名前>` でこの環境にマウントし、compose では `/mnt/nas/...` をバインドマウントする（NAS のマウントのスキルを参照）。NAS に接続できていないと、マウント先は書き込めない。
+
+## 本番環境に出すときの書き方
+
+- compose のファイルは、リポジトリの直下に既定の名前（`compose.yaml`、`compose.yml`、`docker-compose.yaml`、`docker-compose.yml` のどれか）で置く。基盤のリリースはこの名前のファイルを使う。
+- 本番で値を変えたい調整値（メモリの上限、DB の接続数、プロセスの数など）は、compose のファイルに `${名前}` で書く。値は本番の .env に置く（本番環境の運用のスキルを参照）。
+
+```yaml
+    deploy:
+      resources:
+        limits:
+          memory: ${WEB_MEMORY:-512m}
+    environment:
+      DB_MAX_CONNECTIONS: ${DB_MAX_CONNECTIONS:-20}
+```
 
 ## うまくいかないとき
 

@@ -1,6 +1,6 @@
 ---
 name: platform-settings
-description: 持ち主に、基盤の設定（アプリの公開、開ける人、SMB 共有の権限、環境の作成・停止・再開・削除、NAS のマウント、接続設定、パスワード、利用者の管理）を頼まれたときに使う。applab コマンドの使い方、秘密を .env に書く方法、頼まれたときだけ設定を変えること、1 つの環境では 1 つのアプリだけを作ることを説明する。
+description: 持ち主に、基盤の設定（アプリの公開、開ける人、SMB 共有の権限、環境の作成・停止・再開・削除、NAS のマウント、本番環境の操作、接続設定、パスワード、利用者の管理、持ち主の変更）を頼まれたときに使う。applab コマンドの使い方、秘密を .env に書く方法、頼まれたときだけ設定を変えること、1 つの環境では 1 つのアプリだけを作ることを説明する。
 ---
 # 基盤の設定を頼まれたとき
 
@@ -40,7 +40,27 @@ applab user add <ユーザー名> <表示名> [--admin]
 applab user disable <ユーザー名> [--yes]
 applab user enable <ユーザー名>
 applab user reset-password <ユーザー名>
+applab user transfer <今の持ち主のユーザー名> <環境の名前> <新しい持ち主のユーザー名>
+applab prod create [--env <環境>]
+applab prod show [--env <環境>]
+applab prod release [--commit <コミット>] [--env <環境>]
+applab prod rollback [--yes] [--env <環境>]
+applab prod restart [<サービスの名前>] [--env <環境>]
+applab prod stop [--env <環境>]
+applab prod resume [--env <環境>]
+applab prod delete [--yes] [--env <環境>]
+applab prod env list [--env <環境>]
+applab prod env set <項目の名前> <値> [--env <環境>]
+applab prod env secret <項目の名前> [--env <環境>]
+applab prod env unset <項目の名前> [--env <環境>]
+applab prod limit [--memory <GB>] [--cpus <個数>] [--env <環境>]
+applab prod wait <分> [--env <環境>]
+applab prod audit [--env <環境>]
 ```
+
+- `applab app`、`applab viewer`、`applab nas` の操作に `--prod` を付けると、対象の環境の本番環境の公開アプリ、開ける人、NAS のマウントを指す（例: `applab app add web 8000 --prod`）。本番環境が無ければ「本番環境はありません」になる。
+- `applab prod` の操作は、`--env` を付けなければ、このコマンドを実行した環境の本番環境が対象になる。時間のかかる操作（作成、リリース、前の版に戻す、再起動、停止、再開、削除、本番の .env と上限の変更）は「依頼を受け付けました」と出して終わるので、`applab prod show` で状態と最後の結果を確かめる。本番環境の運用は、本番環境の運用のスキル（production-operations）を参照する。
+- `applab user transfer` は環境の持ち主を変える。持ち主が管理者のときだけできる。
 
 - 環境ごとの操作は `--env <環境の名前>` で対象の環境を選べる。付けなければ、このコマンドを実行した環境が対象になる。対象にできるのは持ち主の環境だけで、ほかの人の環境の名前を付けると「その環境はありません」になる。
 - `all` は「登録者全員」、`selected` は「指定した人だけ」。`read` は「読み取りだけ」、`readwrite` は「読み書き」。`endpoint` は「接続先を指定」、`subscription` は「月額契約にログイン」。`--kind none` は Git の接続先を未登録に戻す。
@@ -75,6 +95,8 @@ applab user reset-password <ユーザー名>
 - 設定は、持ち主に頼まれたときだけ変える。頼まれていないのに、公開、開ける人、共有の権限、接続設定、環境を変えない。
 - AI から設定を提案するのはよい（例: 「このアプリを部門の人に見せるなら、公開しますか」）。持ち主の返事をもらってから実行する。
 - 環境の削除（`applab env delete`）と利用者の無効化（`applab user disable`）は戻せない。まず `--yes` を付けずに実行し、出た知らせ（Git に保管していない変更があるかなど）を持ち主に伝えて返事をもらってから、`--yes` を付けて実行し直す。
+- 本番環境の削除（`applab prod delete`）と前の版に戻す（`applab prod rollback`）も、まず `--yes` を付けずに実行し、出た知らせ（削除は「本番のデータも消えます」、前の版に戻すは「データは戻りません」）を持ち主に伝えて返事をもらってから、`--yes` を付けて実行し直す。
+- 本番環境の NAS のマウントの追加と解除（`applab nas add --prod`、`applab nas remove --prod`）では本番環境が作り直され、本番のアプリが止まる。実行する前に、持ち主に「本番のアプリがいったん止まります」と伝えて返事をもらう。
 - このコマンドを実行している環境そのものの停止、削除、NAS のマウントの追加と解除では、この会話が中断する。実行する前に、持ち主に「この環境を止める（作り直す）ので、この会話はいったん切れます」と伝えて返事をもらう。止めた環境は、画面か、持ち主の別の環境の `applab env resume --env <名前>` で再開できる。
 
 ## 1 つの環境では 1 つのアプリだけを作る
