@@ -128,8 +128,9 @@ configure_git
 start_nested_docker
 configure_production_context || echo "Docker のコンテキスト prod を用意できませんでした" >&2
 
-# --- 3. 環境の利用者で claudecodeui をポート 3001 で起動する。開けるフォルダは作業フォルダに限る ---
-cd /workspace
+# --- 3. 作業フォルダに移り、環境の利用者で claudecodeui をポート 3001 で起動する ---
+# 開けるフォルダは /workspace の下（作業フォルダと worktree のフォルダ）に限る
+cd "${APPLAB_APP_DIR:-/workspace}" 2>/dev/null || cd /workspace
 as_node env WORKSPACES_ROOT=/workspace cloudcli start --port 3001 &
 CLOUDCLI_PID=$!
 

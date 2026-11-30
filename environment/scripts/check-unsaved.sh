@@ -1,10 +1,13 @@
 #!/bin/bash
-# 削除の前の確認。作業フォルダに Git に保管していない変更があれば unsaved、無ければ clean と出す。
-# 作業フォルダそのものと、その直下のフォルダを 1 つずつ調べる。
+# 削除の前の確認。作業フォルダか worktree のフォルダに Git に保管していない変更があれば unsaved、
+# 無ければ clean と出す。
+# 引数は作業フォルダと worktree のフォルダ（省けば作業フォルダは /workspace、worktree のフォルダは調べない）。
+# 作業フォルダは、そのものと、その直下のフォルダを 1 つずつ調べる。worktree のフォルダは直下のものを 1 つずつ調べる。
 set -u
 WORKSPACE="${1:-/workspace}"
+WORKTREES="${2:-}"
 
-# フォルダが Git のリポジトリの最上位かどうか
+# フォルダが Git のリポジトリ（worktree を含む）の最上位かどうか
 is_repo_root() {
   local dir="$1" top
   top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" || return 1
@@ -23,20 +26,38 @@ is_saved() {
   return 0
 }
 
-if is_saved "$WORKSPACE"; then
-  echo clean
-  exit 0
-fi
-if is_repo_root "$WORKSPACE"; then
-  echo unsaved
-  exit 0
-fi
+# 作業フォルダが保管済みか（そのものが保管済みか、Git で管理していなければ直下のフォルダがすべて保管済み）
+workspace_saved() {
+  if is_saved "$WORKSPACE"; then
+    return 0
+  fi
+  if is_repo_root "$WORKSPACE"; then
+    return 1
+  fi
+  local entry
+  for entry in "$WORKSPACE"/*; do
+    if [ ! -d "$entry" ] || ! is_saved "$entry"; then
+      return 1
+    fi
+  done
+  return 0
+}
+
+# worktree のフォルダの直下のものがすべて保管済みか。フォルダが無ければ調べない
+worktrees_saved() {
+  [ -n "$WORKTREES" ] && [ -d "$WORKTREES" ] || return 0
+  local entry
+  for entry in "$WORKTREES"/*; do
+    if [ ! -d "$entry" ] || ! is_saved "$entry"; then
+      return 1
+    fi
+  done
+  return 0
+}
 
 shopt -s dotglob nullglob
-for entry in "$WORKSPACE"/*; do
-  if [ ! -d "$entry" ] || ! is_saved "$entry"; then
-    echo unsaved
-    exit 0
-  fi
-done
-echo clean
+if workspace_saved && worktrees_saved; then
+  echo clean
+else
+  echo unsaved
+fi
