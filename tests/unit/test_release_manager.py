@@ -39,9 +39,6 @@ class FakeDocker:
 
     def __init__(self):
         self.execs = []
-        self.inside = ExecResult(0, "true\n")
-        self.toplevel = ExecResult(0, "/workspace\n")
-        self.resolve = ExecResult(0, FULL + "\n")
         self.tree = ExecResult(0, ".env.example\ncompose.yaml\nsrc\n")
         self.example = ExecResult(0, "# 本番で要る項目\nDB_PASSWORD=\nexport API_WORKERS=4\n\n WEB_MEMORY = 1g\nDB_PASSWORD=dup\n")
         self.status = ExecResult(0, "")
@@ -51,14 +48,8 @@ class FakeDocker:
 
     def exec_in_container(self, name, command, user=None, environment=None):
         self.execs.append((name, list(command), user))
-        if command[:3] == ["git", "-C", "/workspace"]:
+        if command[:3] == ["git", "-C", "/workspace/appx"]:
             args = command[3:]
-            if args == ["rev-parse", "--is-inside-work-tree"]:
-                return self.inside
-            if args == ["rev-parse", "--show-toplevel"]:
-                return self.toplevel
-            if args[:4] == ["rev-parse", "--verify", "--quiet", "--end-of-options"]:
-                return self.resolve
             if args[:2] == ["ls-tree", "--name-only"]:
                 return self.tree
             if args[0] == "show":
@@ -98,94 +89,72 @@ def test_envexampleの名前の取り出し():
     assert parse_env_example_names("# c\nA=\nexport B=2\n\n C = 3\nnot-a-pair\nA=again\n") == ["A", "B", "C"]
 
 
-def test_確かめに通れば40文字のコミットと足りない項目と変更の印を返す(manager, docker):
+def test_確かめに通れば足りない項目と変更の印を返す(manager, docker):
     docker.status = ExecResult(0, " M src/app.py\n?? new.txt\n")
-    check = manager.check_release_source(5, "", {"WEB_MEMORY"})
+    check = manager.check_release_source(5, "appx", FULL, {"WEB_MEMORY"})
     assert check.commit == FULL
     assert check.missing == ["DB_PASSWORD", "API_WORKERS"]
     assert check.uncommitted is True
     git_calls = [entry for entry in docker.execs if entry[1][0] == "git"]
     assert all(entry[0] == "lab-env-5" and entry[2] == "node" for entry in git_calls)
-    resolve = next(entry[1] for entry in git_calls if "--verify" in entry[1])
-    assert resolve[-2:] == ["--end-of-options", "HEAD^{commit}"]
-    assert [entry[1][3] for entry in git_calls] == ["rev-parse", "rev-parse", "rev-parse", "ls-tree", "show", "status"]
+    assert [entry[1][3:] for entry in git_calls] == [
+        ["ls-tree", "--name-only", FULL],
+        ["show", f"{FULL}:.env.example"],
+        ["status", "--porcelain"],
+    ]
 
 
 def test_項目がそろい変更が無ければ足りない項目も印も無い(manager):
-    check = manager.check_release_source(5, "main", {"DB_PASSWORD", "API_WORKERS", "WEB_MEMORY", "EXTRA"})
+    check = manager.check_release_source(5, "appx", FULL, {"DB_PASSWORD", "API_WORKERS", "WEB_MEMORY", "EXTRA"})
     assert (check.missing, check.uncommitted) == ([], False)
 
 
-def test_指定のコミットを確かめる(manager, docker):
-    manager.check_release_source(5, "v1.0^", {"DB_PASSWORD", "API_WORKERS", "WEB_MEMORY"})
-    resolve = next(entry[1] for entry in docker.execs if "--verify" in entry[1])
-    assert resolve[-1] == "v1.0^^{commit}"
+@pytest.mark.parametrize("commit", ["", "HEAD", "abc", FULL.upper()])
+def test_40文字のコミットでなければそのコミットはありません(manager, docker, commit):
+    assert message(lambda: manager.check_release_source(5, "appx", commit, set())) == "そのコミットはありません"
+    assert docker.execs == []
 
 
-@pytest.mark.parametrize(
-    "field,value",
-    [
-        ("inside", ExecResult(128, "fatal: not a git repository\n")),
-        ("inside", ExecResult(0, "false\n")),
-        ("toplevel", ExecResult(0, "/workspace/sub\n")),
-    ],
-)
-def test_作業フォルダがGitリポジトリの最上位でなければ断る(manager, docker, field, value):
-    setattr(docker, field, value)
-    assert message(lambda: manager.check_release_source(5, "", set())) == "作業フォルダが Git リポジトリではありません"
-
-
-@pytest.mark.parametrize("commit", ["-rf", "a b", "x" * 101, "a;b", "$(id)", "ａ"])
-def test_コミットの形式の違反はそのコミットはありませんにする(manager, docker, commit):
-    assert message(lambda: manager.check_release_source(5, commit, set())) == "そのコミットはありません"
-    assert not any("--verify" in entry[1] for entry in docker.execs)
-
-
-@pytest.mark.parametrize("result", [ExecResult(1, ""), ExecResult(0, "not-a-commit\n")])
-def test_コミットが無ければ断る(manager, docker, result):
-    docker.resolve = result
-    assert message(lambda: manager.check_release_source(5, "nope", set())) == "そのコミットはありません"
+def test_コミットの中身の一覧を読めなければそのコミットはありません(manager, docker):
+    docker.tree = ExecResult(128, "fatal: not a tree object\n")
+    assert message(lambda: manager.check_release_source(5, "appx", FULL, set())) == "そのコミットはありません"
 
 
 def test_envexampleが無ければ断る(manager, docker):
     docker.tree = ExecResult(0, "compose.yaml\n")
-    assert message(lambda: manager.check_release_source(5, "", set())) == ".env.example がありません"
+    assert message(lambda: manager.check_release_source(5, "appx", FULL, set())) == ".env.example がありません"
 
 
 @pytest.mark.parametrize("name", ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"])
 def test_composeのファイルは既定の4つの名前のどれか(manager, docker, name):
     docker.tree = ExecResult(0, f".env.example\n{name}\n")
-    manager.check_release_source(5, "", {"DB_PASSWORD", "API_WORKERS", "WEB_MEMORY"})
+    manager.check_release_source(5, "appx", FULL, {"DB_PASSWORD", "API_WORKERS", "WEB_MEMORY"})
 
 
 def test_composeのファイルが無ければ断る(manager, docker):
     docker.tree = ExecResult(0, ".env.example\nsrc\napp/compose.yaml\n")
-    assert message(lambda: manager.check_release_source(5, "", set())) == "compose のファイルがありません"
+    assert message(lambda: manager.check_release_source(5, "appx", FULL, set())) == "compose のファイルがありません"
 
 
-def test_確かめの順はGitとコミットとenvexampleとcomposeのファイル(manager, docker):
+def test_確かめの順はenvexampleとcomposeのファイル(manager, docker):
     docker.tree = ExecResult(0, "src\n")
-    assert message(lambda: manager.check_release_source(5, "", set())) == ".env.example がありません"
-    docker.resolve = ExecResult(1, "")
-    assert message(lambda: manager.check_release_source(5, "", set())) == "そのコミットはありません"
-    docker.inside = ExecResult(128, "")
-    assert message(lambda: manager.check_release_source(5, "", set())) == "作業フォルダが Git リポジトリではありません"
+    assert message(lambda: manager.check_release_source(5, "appx", FULL, set())) == ".env.example がありません"
 
 
 def test_中身を置き今の版と前の版を入れ替える(manager, docker, tmp_path):
     app = tmp_path / "prod" / "3" / "app"
-    manager.place_release_content(5, 3, FULL)
+    manager.place_release_content(5, "appx", 3, FULL)
     assert (app / "current" / "compose.yaml").read_text() == "services: {}\n"
     assert not (app / "incoming.tar").exists()
     assert not (app / "incoming").exists()
-    assert docker.execs[-1] == ("lab-env-5", ["git", "archive", "--format=tar", FULL], "node", "/workspace")
+    assert docker.execs[-1] == ("lab-env-5", ["git", "archive", "--format=tar", FULL], "node", "/workspace/appx")
     docker.archive = make_tar([("compose.yaml", "services: {v2: {}}\n")])
-    manager.place_release_content(5, 3, "f" * 40)
+    manager.place_release_content(5, "appx", 3, "f" * 40)
     assert (app / "current" / "compose.yaml").read_text() == "services: {v2: {}}\n"
     assert (app / "previous" / "compose.yaml").read_text() == "services: {}\n"
     assert not (app / "current" / "src").exists()
     docker.archive = make_tar([("compose.yaml", "v3\n")])
-    manager.place_release_content(5, 3, "e" * 40)
+    manager.place_release_content(5, "appx", 3, "e" * 40)
     assert (app / "previous" / "compose.yaml").read_text() == "services: {v2: {}}\n"
     assert sorted(os.listdir(app)) == ["current", "previous"]
 
@@ -203,10 +172,10 @@ def test_中身を置き今の版と前の版を入れ替える(manager, docker,
 def test_絶対パスとドットドットと外を指すリンクと装置のファイルを含むtarは断る(manager, docker, tmp_path, entries):
     app = tmp_path / "prod" / "3" / "app"
     docker.archive = make_tar([("compose.yaml", "ok\n")])
-    manager.place_release_content(5, 3, FULL)
+    manager.place_release_content(5, "appx", 3, FULL)
     docker.archive = make_tar([("compose.yaml", "bad\n"), *entries])
     with pytest.raises(ReleaseError):
-        manager.place_release_content(5, 3, "f" * 40)
+        manager.place_release_content(5, "appx", 3, "f" * 40)
     assert (app / "current" / "compose.yaml").read_text() == "ok\n"
     assert not (app / "incoming").exists()
     assert not (app / "incoming.tar").exists()
@@ -216,15 +185,15 @@ def test_絶対パスとドットドットと外を指すリンクと装置の�
 def test_取り出しが失敗したら置かない(manager, docker, tmp_path):
     docker.archive_result = ExecResult(128, "fatal: bad object")
     with pytest.raises(ReleaseError):
-        manager.place_release_content(5, 3, FULL)
+        manager.place_release_content(5, "appx", 3, FULL)
     assert not (tmp_path / "prod" / "3" / "app" / "current").exists()
 
 
 def test_前の版のフォルダに戻す(manager, docker, tmp_path):
     app = tmp_path / "prod" / "3" / "app"
-    manager.place_release_content(5, 3, FULL)
+    manager.place_release_content(5, "appx", 3, FULL)
     docker.archive = make_tar([("compose.yaml", "v2\n")])
-    manager.place_release_content(5, 3, "f" * 40)
+    manager.place_release_content(5, "appx", 3, "f" * 40)
     manager.restore_previous_folder(3)
     assert (app / "current" / "compose.yaml").read_text() == "services: {}\n"
     assert not (app / "previous").exists()
@@ -257,7 +226,7 @@ def test_Dockerに頼めなければ失敗の終了コードにする(manager, d
 
 def test_サービスの一覧は今の版のcomposeから読む(manager, docker, tmp_path):
     assert manager.list_services(3) == []
-    manager.place_release_content(5, 3, FULL)
+    manager.place_release_content(5, "appx", 3, FULL)
     docker.compose = ExecResult(0, 'WARN[0000] The "X" variable is not set. Defaulting to a blank string.\nweb\ndb\n')
     assert manager.list_services(3) == ["web", "db"]
     docker.compose = ExecResult(1, "error")

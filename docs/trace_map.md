@@ -272,9 +272,9 @@
 | `DS-CL-RELEASE-MANAGER` | `src/applab/services/releases.py::ReleaseManager` | クラス |
 | `DS-CL-RELEASE-MANAGER` | `src/applab/services/releases.py::ReleaseCheck` | リリースの前の確かめの結果を運ぶデータクラス |
 | `DS-CL-RELEASE-MANAGER` | `src/applab/services/releases.py::ReleaseError` | リリースの中身の失敗の例外 |
-| `DS-FN-CHECK-RELEASE-SOURCE` | `src/applab/services/releases.py::ReleaseManager.check_release_source` | 関数 |
-| `DS-FN-CHECK-RELEASE-SOURCE` | `src/applab/services/releases.py::parse_env_example_names` | `.env.example` の項目の名前の取り出し |
-| `DS-FN-PLACE-RELEASE-CONTENT` | `src/applab/services/releases.py::ReleaseManager.place_release_content` | 関数 |
+| `DS-FN-CHECK-RELEASE-SOURCE-ON-DEFAULT-BRANCH` | `src/applab/services/releases.py::ReleaseManager.check_release_source` | 関数 |
+| `DS-FN-CHECK-RELEASE-SOURCE-ON-DEFAULT-BRANCH` | `src/applab/services/releases.py::parse_env_example_names` | `.env.example` の項目の名前の取り出し |
+| `DS-FN-PLACE-RELEASE-CONTENT-FROM-APP-FOLDER` | `src/applab/services/releases.py::ReleaseManager.place_release_content` | 関数 |
 | `DS-FN-RUN-COMPOSE-IN-PRODUCTION` | `src/applab/services/releases.py::ReleaseManager.run_compose` | 関数 |
 | `DS-MD-PRODUCTION-PROVISIONER` | `src/applab/services/production_provisioner.py` | 本番環境の資源の用意と片付け |
 | `DS-CL-PRODUCTION-PROVISIONER` | `src/applab/services/production_provisioner.py::ProductionProvisioner` | クラス |
