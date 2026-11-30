@@ -16,13 +16,13 @@ from typing import Any, Callable, Optional, Sequence, TextIO
 import applab_secrets
 
 USAGE = """使い方:
-  applab app list [--env <環境>]
-  applab app add <名前> <ポート番号> [--env <環境>]
-  applab app remove <名前> [--env <環境>]
-  applab viewer list <公開アプリ> [--env <環境>]
-  applab viewer add <公開アプリ> <ユーザー名> [--env <環境>]
-  applab viewer remove <公開アプリ> <ユーザー名> [--env <環境>]
-  applab viewer scope <公開アプリ> all|selected [--env <環境>]
+  applab app list [--env <環境>] [--prod]
+  applab app add <名前> <ポート番号> [--env <環境>] [--prod]
+  applab app remove <名前> [--env <環境>] [--prod]
+  applab viewer list <公開アプリ> [--env <環境>] [--prod]
+  applab viewer add <公開アプリ> <ユーザー名> [--env <環境>] [--prod]
+  applab viewer remove <公開アプリ> <ユーザー名> [--env <環境>] [--prod]
+  applab viewer scope <公開アプリ> all|selected [--env <環境>] [--prod]
   applab share show [--env <環境>]
   applab share set <ユーザー名> read|readwrite [--env <環境>]
   applab share remove <ユーザー名> [--env <環境>]
@@ -32,9 +32,24 @@ USAGE = """使い方:
   applab env stop [--env <環境>]
   applab env resume --env <環境>
   applab env delete [--env <環境>] [--yes]
-  applab nas list [--env <環境>]
-  applab nas add <NAS 側のフォルダ> <マウント先> [--read-only] [--env <環境>]
-  applab nas remove <マウント先> [--env <環境>]
+  applab nas list [--env <環境>] [--prod]
+  applab nas add <NAS 側のフォルダ> <マウント先> [--read-only] [--env <環境>] [--prod]
+  applab nas remove <マウント先> [--env <環境>] [--prod]
+  applab prod create [--env <環境>]
+  applab prod show [--env <環境>]
+  applab prod release [--commit <コミット>] [--env <環境>]
+  applab prod rollback [--yes] [--env <環境>]
+  applab prod restart [<サービスの名前>] [--env <環境>]
+  applab prod stop [--env <環境>]
+  applab prod resume [--env <環境>]
+  applab prod delete [--yes] [--env <環境>]
+  applab prod env list [--env <環境>]
+  applab prod env set <項目の名前> <値> [--env <環境>]
+  applab prod env secret <項目の名前> [--env <環境>]
+  applab prod env unset <項目の名前> [--env <環境>]
+  applab prod limit [--memory <GB>] [--cpus <個数>] [--env <環境>]
+  applab prod wait <分> [--env <環境>]
+  applab prod audit [--env <環境>]
   applab set list
   applab settings show
   applab settings ai --mode endpoint --url <URL> [--model <モデル名>]
@@ -47,7 +62,8 @@ USAGE = """使い方:
   applab user disable <ユーザー名> [--yes]
   applab user enable <ユーザー名>
   applab user reset-password <ユーザー名>
-秘密（キー、アクセストークン、パスワード）は、Git リポジトリの最上位の .env に書く。"""
+  applab user transfer <今の持ち主のユーザー名> <環境の名前> <新しい持ち主のユーザー名>
+秘密（キー、アクセストークン、パスワード、本番の秘密 APPLAB_PROD_<項目の名前>）は、Git リポジトリの最上位の .env に書く。"""
 
 TOKEN_HEADER = "X-Applab-Env-Token"
 TIMEOUT_SECONDS = 30
@@ -56,6 +72,14 @@ ACCEPTED = "依頼を受け付けました"
 STOP_NOTICE = "環境を停止します。会話が中断します"
 DELETE_NOTICE = "環境を削除します。会話が中断します"
 RECREATE_NOTICE = "環境を作り直します。会話が中断します"
+PROD_RECREATE_NOTICE = "本番環境を作り直します。本番のアプリが止まります"
+UNCOMMITTED_NOTICE = "コミットしていない変更は含めていません"
+NO_PREVIOUS = "戻せる前の版がありません"
+ROLLBACK_CONFIRM = "前の版（{commit}）に戻します。データは戻りません。戻すときは --yes を付けて実行し直してください"
+PROD_DELETE_CONFIRM = "本番のデータも消えます。戻せません。削除するときは --yes を付けて実行し直してください"
+DISABLE_PRODUCTION_NOTICE = "この利用者の本番環境が止まります。部門の人が使っているなら、先に持ち主を変えてください"
+WAIT_CHANGED = "起動を待つ時間を変えました"
+NO_PRODUCTION = "本番環境なし"
 DELETE_CONFIRM = "削除すると戻せません。削除するときは --yes を付けて実行し直してください"
 UNSAVED_NOTICES = {
     "unsaved": "Git に保管していない変更があります。削除すると戻せません",
@@ -66,12 +90,36 @@ SETTINGS_CHANGED = "接続設定を変えました。環境を停止して再開
 NO_APP = "その公開アプリはありません"
 NOT_REGISTERED = "未登録"
 
-VALUE_OPTIONS = ("--env", "--set", "--mode", "--url", "--model", "--kind", "--host", "--name", "--email")
-FLAG_OPTIONS = ("--yes", "--read-only", "--admin")
+VALUE_OPTIONS = (
+    "--env",
+    "--set",
+    "--mode",
+    "--url",
+    "--model",
+    "--kind",
+    "--host",
+    "--name",
+    "--email",
+    "--commit",
+    "--memory",
+    "--cpus",
+)
+FLAG_OPTIONS = ("--yes", "--read-only", "--admin", "--prod")
 
 VISIBILITY_LABELS = {"all": "登録者全員", "specified": "指定した人だけ"}
 PERMISSION_LABELS = {"read": "読み取りだけ", "write": "読み書き"}
 STATE_LABELS = {"creating": "作成中", "running": "稼働中", "stopped": "停止中", "error": "エラー"}
+PRODUCTION_STATE_LABELS = {
+    "creating": "作成中",
+    "running": "稼働中",
+    "releasing": "リリース中",
+    "rolling_back": "前の版に戻し中",
+    "changing": "変更中",
+    "stopped": "停止中",
+    "startup_failed": "起動しませんでした",
+    "error": "エラー",
+}
+MONITORING_LABELS = {"up": "動いている", "down": "止まっている", "unmonitored": "監視していない"}
 ROLE_LABELS = {"admin": "管理者", "user": "利用者"}
 AI_MODE_LABELS = {"endpoint": "接続先を指定", "subscription": "月額契約にログイン"}
 GIT_KIND_LABELS = {"gitlab": "GitLab", "github": "GitHub"}
@@ -147,7 +195,19 @@ def _expect(positional: Sequence[str], options: dict[str, Any], count: int, allo
 
 
 def _env_query(options: dict[str, Any]) -> Optional[dict[str, str]]:
-    return {"env": options["--env"]} if options.get("--env") else None
+    query: dict[str, str] = {}
+    if options.get("--env"):
+        query["env"] = options["--env"]
+    if options.get("--prod"):
+        query["prod"] = "1"
+    return query or None
+
+
+def _production_label(summary: Any) -> str:
+    """本番環境の要約から、本番環境の状態の表示を作る。無ければ「本番環境なし」。"""
+    if not summary:
+        return NO_PRODUCTION
+    return PRODUCTION_STATE_LABELS.get(summary.get("state"), str(summary.get("state", "")))
 
 
 def _is_caller(options: dict[str, Any]) -> bool:
@@ -180,7 +240,7 @@ def _secrets(names: Sequence[str]) -> dict[str, str]:
 def _app(action: str, positional: list[str], options: dict[str, Any], out: TextIO) -> int:
     query = _env_query(options)
     if action == "list":
-        _expect(positional, options, 0, ("--env",))
+        _expect(positional, options, 0, ("--env", "--prod"))
         apps = call_platform("GET", "/internal/apps", query=query) or []
         if not apps:
             print("公開アプリはありません", file=out)
@@ -190,7 +250,7 @@ def _app(action: str, positional: list[str], options: dict[str, Any], out: TextI
             print("\t".join(str(item) for item in row), file=out)
         return 0
     if action == "add":
-        _expect(positional, options, 2, ("--env",))
+        _expect(positional, options, 2, ("--env", "--prod"))
         port: Any = positional[1]
         try:
             port = int(port)
@@ -200,7 +260,7 @@ def _app(action: str, positional: list[str], options: dict[str, Any], out: TextI
         print(f"公開アプリを登録しました\t{app.get('url', '')}", file=out)
         return 0
     if action == "remove":
-        _expect(positional, options, 1, ("--env",))
+        _expect(positional, options, 1, ("--env", "--prod"))
         call_platform("DELETE", "/internal/apps/" + urllib.parse.quote(positional[0], safe=""), query=query)
         print("公開アプリを取り下げました", file=out)
         return 0
@@ -210,7 +270,7 @@ def _app(action: str, positional: list[str], options: dict[str, Any], out: TextI
 def _viewer(action: str, positional: list[str], options: dict[str, Any], out: TextIO) -> int:
     query = _env_query(options)
     if action == "list":
-        _expect(positional, options, 1, ("--env",))
+        _expect(positional, options, 1, ("--env", "--prod"))
         app = _find_app(options, positional[0])
         print(VISIBILITY_LABELS.get(app.get("visibility"), str(app.get("visibility", ""))), file=out)
         for viewer in app.get("viewers") or []:
@@ -218,7 +278,7 @@ def _viewer(action: str, positional: list[str], options: dict[str, Any], out: Te
         return 0
     if action not in ("add", "remove", "scope"):
         raise _UsageError()
-    _expect(positional, options, 2, ("--env",))
+    _expect(positional, options, 2, ("--env", "--prod"))
     app_path = "/internal/apps/" + urllib.parse.quote(positional[0], safe="")
     if action == "add":
         call_platform("POST", app_path + "/viewers", {"username": positional[1]}, query)
@@ -274,6 +334,7 @@ def _env(action: str, positional: list[str], options: dict[str, Any], out: TextI
                 STATE_LABELS.get(environment.get("state"), str(environment.get("state", ""))),
                 environment.get("app_count", 0),
             ]
+            row.append(_production_label(environment.get("production")))
             if environment.get("has_set_update"):
                 row.append("セットに新しい版があります")
             print("\t".join(str(item) for item in row), file=out)
@@ -292,6 +353,7 @@ def _env(action: str, positional: list[str], options: dict[str, Any], out: TextI
         for mount in detail.get("nas_mounts") or []:
             mode = "読み取りだけ" if mount.get("read_only") else "読み書き"
             lines.append(("NAS のマウント", mount.get("nas_path", ""), mount.get("target_path", ""), mode))
+        lines.append(("本番環境", _production_label(detail.get("production"))))
         for warning in detail.get("warnings") or []:
             lines.append(("警告", warning))
         for line in lines:
@@ -335,7 +397,7 @@ def _env(action: str, positional: list[str], options: dict[str, Any], out: TextI
 def _nas(action: str, positional: list[str], options: dict[str, Any], out: TextIO) -> int:
     query = _env_query(options)
     if action == "list":
-        _expect(positional, options, 0, ("--env",))
+        _expect(positional, options, 0, ("--env", "--prod"))
         mounts = call_platform("GET", "/internal/nas-mounts", query=query) or []
         if not mounts:
             print("マウントはありません", file=out)
@@ -344,18 +406,178 @@ def _nas(action: str, positional: list[str], options: dict[str, Any], out: TextI
             print("\t".join([str(mount.get("nas_path", "")), str(mount.get("target_path", "")), mode]), file=out)
         return 0
     if action == "add":
-        _expect(positional, options, 2, ("--env", "--read-only"))
-        if _is_caller(options):
-            print(RECREATE_NOTICE, file=out, flush=True)
+        _expect(positional, options, 2, ("--env", "--read-only", "--prod"))
+        _recreate_notice(options, out)
         payload = {"nas_path": positional[0], "target_path": positional[1], "read_only": bool(options.get("--read-only"))}
         call_platform("POST", "/internal/nas-mounts", payload, query)
         print(ACCEPTED, file=out)
         return 0
     if action == "remove":
-        _expect(positional, options, 1, ("--env",))
-        if _is_caller(options):
-            print(RECREATE_NOTICE, file=out, flush=True)
+        _expect(positional, options, 1, ("--env", "--prod"))
+        _recreate_notice(options, out)
         call_platform("DELETE", "/internal/nas-mounts", query={**(query or {}), "target_path": positional[0]})
+        print(ACCEPTED, file=out)
+        return 0
+    raise _UsageError()
+
+
+def _recreate_notice(options: dict[str, Any], out: TextIO) -> None:
+    """NAS のマウントの変更の前の知らせ。本番環境なら本番のアプリが止まることを、呼んだ環境なら会話の中断を出す。"""
+    if options.get("--prod"):
+        print(PROD_RECREATE_NOTICE, file=out, flush=True)
+    elif _is_caller(options):
+        print(RECREATE_NOTICE, file=out, flush=True)
+
+
+def _production_show(detail: dict[str, Any], out: TextIO) -> None:
+    def version(value: Any) -> tuple[str, ...]:
+        if not value:
+            return ("無し",)
+        return (str(value.get("commit", "")), str(value.get("released_at", "")))
+
+    limits = detail.get("limits") or {}
+    lines: list[tuple[Any, ...]] = [
+        ("状態", PRODUCTION_STATE_LABELS.get(detail.get("state"), str(detail.get("state", "")))),
+        ("監視", MONITORING_LABELS.get(detail.get("monitoring_state"), str(detail.get("monitoring_state", "")))),
+        ("今の版", *version(detail.get("current"))),
+        ("前の版", *version(detail.get("previous"))),
+        ("最後の結果", detail.get("last_result") or "無し"),
+    ]
+    for app in detail.get("apps") or []:
+        lines.append(("公開アプリ", app.get("name", ""), app.get("url", "")))
+    lines.append(
+        (
+            "上限",
+            f"メモリ {limits.get('memory_gb')}GB（最大 {limits.get('memory_max')}GB）、"
+            f"CPU {limits.get('cpus')} 個（最大 {limits.get('cpus_max')} 個）",
+        )
+    )
+    lines.append(("起動を待つ時間", f"{detail.get('startup_wait_minutes')} 分"))
+    for mount in detail.get("nas_mounts") or []:
+        mode = "読み取りだけ" if mount.get("read_only") else "読み書き"
+        lines.append(("NAS のマウント", mount.get("nas_path", ""), mount.get("target_path", ""), mode))
+    for warning in detail.get("warnings") or []:
+        lines.append(("警告", warning))
+    for line in lines:
+        print("\t".join(str(item) for item in line), file=out)
+
+
+def _prod(action: str, positional: list[str], options: dict[str, Any], out: TextIO, err: TextIO) -> int:
+    query = _env_query(options)
+    simple = {"create": ("POST", ""), "stop": ("POST", "/stop"), "resume": ("POST", "/resume")}
+    if action in simple:
+        _expect(positional, options, 0, ("--env",))
+        method, suffix = simple[action]
+        call_platform(method, "/internal/production" + suffix, query=query)
+        print(ACCEPTED, file=out)
+        return 0
+    if action == "show":
+        _expect(positional, options, 0, ("--env",))
+        _production_show(call_platform("GET", "/internal/production", query=query) or {}, out)
+        return 0
+    if action == "release":
+        _expect(positional, options, 0, ("--env", "--commit"))
+        result = call_platform("POST", "/internal/production/release", {"commit": options.get("--commit", "")}, query)
+        if (result or {}).get("uncommitted"):
+            print(UNCOMMITTED_NOTICE, file=out)
+        print(ACCEPTED, file=out)
+        return 0
+    if action == "rollback":
+        _expect(positional, options, 0, ("--env", "--yes"))
+        if not options.get("--yes"):
+            previous = (call_platform("GET", "/internal/production", query=query) or {}).get("previous")
+            if not previous:
+                print(NO_PREVIOUS, file=err)
+            else:
+                print(ROLLBACK_CONFIRM.format(commit=str(previous.get("commit", ""))[:7]), file=err)
+            return 1
+        call_platform("POST", "/internal/production/rollback", query=query)
+        print(ACCEPTED, file=out)
+        return 0
+    if action == "restart":
+        if len(positional) > 1:
+            raise _UsageError()
+        _expect(positional, options, len(positional), ("--env",))
+        call_platform("POST", "/internal/production/restart", {"service": positional[0] if positional else ""}, query)
+        print(ACCEPTED, file=out)
+        return 0
+    if action == "delete":
+        _expect(positional, options, 0, ("--env", "--yes"))
+        if not options.get("--yes"):
+            call_platform("GET", "/internal/production", query=query)
+            print(PROD_DELETE_CONFIRM, file=err)
+            return 1
+        call_platform("DELETE", "/internal/production", query=query)
+        print(ACCEPTED, file=out)
+        return 0
+    if action == "env":
+        return _prod_env(positional, options, out)
+    if action == "limit":
+        _expect(positional, options, 0, ("--env", "--memory", "--cpus"))
+        if "--memory" not in options and "--cpus" not in options:
+            raise _UsageError()
+        payload = {"memory": _number(options.get("--memory")), "cpus": _number(options.get("--cpus"))}
+        call_platform("PUT", "/internal/production/limits", payload, query)
+        print(ACCEPTED, file=out)
+        return 0
+    if action == "wait":
+        _expect(positional, options, 1, ("--env",))
+        call_platform("PUT", "/internal/production/startup-wait", {"minutes": _number(positional[0])}, query)
+        print(WAIT_CHANGED, file=out)
+        return 0
+    if action == "audit":
+        _expect(positional, options, 0, ("--env",))
+        records = call_platform("GET", "/internal/production/relay-records", query=query) or []
+        if not records:
+            print("記録はありません", file=out)
+        for record in records:
+            row = [record.get("recorded_at", ""), record.get("operation", ""), record.get("command") or ""]
+            if record.get("refused"):
+                row.append("断った")
+            print("\t".join(str(item) for item in row), file=out)
+        return 0
+    raise _UsageError()
+
+
+def _number(value: Any) -> Any:
+    """数の引数を整数にする。整数でなければそのまま渡し、基盤の検証に任せる。"""
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return value
+
+
+def _prod_env(positional: list[str], options: dict[str, Any], out: TextIO) -> int:
+    if not positional:
+        raise _UsageError()
+    action, rest = positional[0], positional[1:]
+    query = _env_query(options)
+    if action == "list":
+        _expect(rest, options, 0, ("--env",))
+        items = call_platform("GET", "/internal/production/dotenv", query=query) or []
+        if not items:
+            print("項目はありません", file=out)
+        for item in items:
+            print(f"{item.get('name', '')}\t{item.get('value', '')}", file=out)
+        return 0
+    if action == "set":
+        _expect(rest, options, 2, ("--env",))
+        path = "/internal/production/dotenv/" + urllib.parse.quote(rest[0], safe="")
+        call_platform("PUT", path, {"value": rest[1], "is_secret": False}, query)
+        print(ACCEPTED, file=out)
+        return 0
+    if action == "secret":
+        _expect(rest, options, 1, ("--env",))
+        value = applab_secrets.read_production_secret(rest[0])
+        path = "/internal/production/dotenv/" + urllib.parse.quote(rest[0], safe="")
+        call_platform("PUT", path, {"value": value, "is_secret": True}, query)
+        print(ACCEPTED, file=out)
+        return 0
+    if action == "unset":
+        _expect(rest, options, 1, ("--env",))
+        call_platform("DELETE", "/internal/production/dotenv/" + urllib.parse.quote(rest[0], safe=""), query=query)
         print(ACCEPTED, file=out)
         return 0
     raise _UsageError()
@@ -473,6 +695,9 @@ def _user(action: str, positional: list[str], options: dict[str, Any], out: Text
         _expect(positional, options, 1, ("--yes",))
         if not options.get("--yes"):
             print(DISABLE_CONFIRM, file=err)
+            users = call_platform("GET", "/internal/users") or []
+            if any(user.get("username") == positional[0] and user.get("has_production") for user in users):
+                print(DISABLE_PRODUCTION_NOTICE, file=err)
             return 1
         call_platform("POST", f"/internal/users/{urllib.parse.quote(positional[0], safe='')}/disable")
         print("利用者を無効化しました", file=out)
@@ -481,6 +706,15 @@ def _user(action: str, positional: list[str], options: dict[str, Any], out: Text
         _expect(positional, options, 1)
         call_platform("POST", f"/internal/users/{urllib.parse.quote(positional[0], safe='')}/enable")
         print("利用者を有効化しました", file=out)
+        return 0
+    if action == "transfer":
+        _expect(positional, options, 3)
+        path = (
+            f"/internal/users/{urllib.parse.quote(positional[0], safe='')}"
+            f"/environments/{urllib.parse.quote(positional[1], safe='')}/transfer"
+        )
+        call_platform("POST", path, {"new_owner": positional[2]})
+        print(ACCEPTED, file=out)
         return 0
     if action == "reset-password":
         _expect(positional, options, 1)
@@ -523,6 +757,7 @@ def main(argv: Optional[Sequence[str]] = None, out: TextIO = sys.stdout, err: Te
             "set": lambda: _set(action, rest, options, out),
             "settings": lambda: _settings(action, rest, options, out),
             "user": lambda: _user(action, rest, options, out, err),
+            "prod": lambda: _prod(action, rest, options, out, err),
         }
         handler = handlers.get(group)
         if handler is None:
