@@ -912,7 +912,7 @@ def test_コマンドで環境を操作できる(platform, taro, env, command, j
     create_env(jiro, "jiro-env")
     assert command("set", "list") == (0, ["base-set\t基本のセット"], [])
     assert command("env", "create", "new-env", "--set", "base-set") == (0, ["依頼を受け付けました"], [])
-    assert command("env", "list")[1] == ["dev-env\t-\t稼働中\t0", "new-env\tbase-set\t稼働中\t0"]
+    assert command("env", "list")[1] == ["dev-env\t-\t稼働中\t0\t本番環境なし", "new-env\tbase-set\t稼働中\t0\t本番環境なし"]
     assert command("env", "stop", "--env", "new-env") == (0, ["依頼を受け付けました"], [])
     assert command("env", "resume", "--env", "new-env") == (0, ["依頼を受け付けました"], [])
     assert command("env", "delete", "--env", "new-env")[0] == 1
