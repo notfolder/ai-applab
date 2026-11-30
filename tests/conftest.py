@@ -111,6 +111,8 @@ class FakeDocker:
         self.exec_hook: Optional[Callable[[str, list[str]], Optional[ExecResult]]] = None
         self.docker_status = "ok"
         self.unsaved_output = "clean"
+        self.resources: dict[str, tuple[str, int]] = {}
+        self.exec_to_file_hook: Optional[Callable[[str, list[str], str], ExecResult]] = None
 
     def _enter(self, method: str, *args: Any) -> None:
         self.calls.append((method, *args))
@@ -165,6 +167,29 @@ class FakeDocker:
     def disconnect_network(self, network: str, container: str) -> None:
         self._enter("disconnect_network", network, container)
         self.connections.get(network, {}).pop(container, None)
+
+    def update_container_resources(self, name: str, mem_limit: str, nano_cpus: int) -> None:
+        self._enter("update_container_resources", name, mem_limit, nano_cpus)
+        if name not in self.containers:
+            raise DockerError("コンテナがありません")
+        self.resources[name] = (mem_limit, nano_cpus)
+
+    def exec_to_file(
+        self,
+        name: str,
+        command: Sequence[str],
+        path: str,
+        user: Optional[str] = None,
+        workdir: Optional[str] = None,
+    ) -> ExecResult:
+        command = list(command)
+        self._enter("exec_to_file", name, command)
+        self.execs.append(SimpleNamespace(container=name, command=command, user=user, environment={}, workdir=workdir))
+        if self.exec_to_file_hook is not None:
+            return self.exec_to_file_hook(name, command, path)
+        with open(path, "wb") as handle:
+            handle.write(b"")
+        return ExecResult(0, "")
 
     def exec_in_container(
         self,
@@ -391,6 +416,7 @@ def make_settings(tmp_path: Any, **overrides: Any) -> Settings:
         "data_dir": str(tmp_path / "data"),
         "workspaces_dir": str(tmp_path / "workspaces"),
         "env_state_dir": str(tmp_path / "env-state"),
+        "prod_state_dir": str(tmp_path / "prod-state"),
         "common_skills_dir": str(common_skills),
         "frontend_dir": str(tmp_path / "frontend-dist"),
         "public_host": "applab.test",

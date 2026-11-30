@@ -272,3 +272,9 @@
 | `DS-FN-CHECK-RELEASE-SOURCE` | `src/applab/services/releases.py::parse_env_example_names` | `.env.example` の項目の名前の取り出し |
 | `DS-FN-PLACE-RELEASE-CONTENT` | `src/applab/services/releases.py::ReleaseManager.place_release_content` | 関数 |
 | `DS-FN-RUN-COMPOSE-IN-PRODUCTION` | `src/applab/services/releases.py::ReleaseManager.run_compose` | 関数 |
+| `DS-MD-PRODUCTION-PROVISIONER` | `src/applab/services/production_provisioner.py` | 本番環境の資源の用意と片付け |
+| `DS-CL-PRODUCTION-PROVISIONER` | `src/applab/services/production_provisioner.py::ProductionProvisioner` | クラス |
+| `DS-CL-PRODUCTION-PROVISIONER` | `src/applab/services/production_provisioner.py::ProvisioningFailed` | 用意の失敗の例外 |
+| `DS-FN-RUN-PRODUCTION-PROVISIONING` | `src/applab/services/production_provisioner.py::ProductionProvisioner.run_provisioning` | 関数 |
+| `DS-FN-BUILD-PRODUCTION-CONTAINER-SPEC` | `src/applab/services/production_provisioner.py::ProductionProvisioner.build_container_spec` | 関数 |
+| `DS-SC-PRODUCTION-STORAGE` | `src/applab/services/production_provisioner.py::ProductionProvisioner.prepare_storage` | 本番環境のデータの置き場所（保存領域の中のフォルダの構成） |
