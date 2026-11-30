@@ -251,4 +251,4 @@ def test_持ち主の変更のエラーと成功(platform, taro, env, prod):
     assert result.json()["owner"] == "jiro"
     assert jiro.get(base(env)).status_code == 200
     assert_error(taro.get(base(env)), 403, NOT_OWNER)
-    assert ("jiro@example.test", "[applab] stock（本番）: 持ち主になりました") == platform.mail.sent[-1][:2]
+    assert ("jiro@example.test", "[applab] stock（本番）: 持ち主になりました") == platform.wait_for_mail()[-1][:2]

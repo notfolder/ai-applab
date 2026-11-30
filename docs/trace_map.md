@@ -202,7 +202,7 @@
 | `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-PRODUCTION` | `src/applab/api/internal.py::disable_user` | API の入口 |
 | `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-PRODUCTION` | `src/applab/api/internal.py::enable_user` | API の入口 |
 | `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-PRODUCTION` | `src/applab/api/internal.py::reset_password` | API の入口 |
-| `DS-IF-ADMIN-CLI` | `src/applab/cli.py::run` | 管理用のコマンド |
+| `DS-IF-ADMIN-CLI-WITH-TEST-MAIL` | `src/applab/cli.py::run` | 管理用のコマンド |
 | `DS-IF-SETTINGS-COMMAND` | `environment/tools/applab.py::main` | 環境の中のコマンド |
 | `DS-IF-SETTINGS-COMMAND` | `environment/tools/applab.py::call_platform` | 環境の中のコマンド専用の API の呼び出し |
 | `DS-IF-LOGIN-SCREEN` | `frontend/src/views/LoginView.vue::LoginView` | 画面 |
@@ -356,3 +356,5 @@
 | `DS-IF-NAS-MOUNT-API` | `src/applab/api/nas_mounts.py::remove_environment_nas_mount` | API の入口 |
 | `DS-IF-NAS-MOUNT-API` | `src/applab/api/nas_mounts.py::add_production_nas_mount` | API の入口 |
 | `DS-IF-NAS-MOUNT-API` | `src/applab/api/nas_mounts.py::remove_production_nas_mount` | API の入口 |
+| `DS-FN-START-BACKGROUND-TASKS` | `src/applab/main.py::start_background_tasks` | 関数 |
+| `DS-FN-START-BACKGROUND-TASKS` | `src/applab/main.py::stop_background_tasks` | 関数（止めるとき） |

@@ -567,6 +567,8 @@ class Platform:
             probe=self.probe,
             mail=self.mail,
             retry_wait=0,
+            relay_port=0,
+            monitor_interval=3600,
         )
         return self.services
 
@@ -641,6 +643,15 @@ class Platform:
             saved = client.put("/api/connection-settings", json={"ai_mode": "subscription"})
             assert saved.status_code == 200, saved.text
         return client
+
+    def wait_for_mail(self, count: int = 1, seconds: float = 5.0) -> list[tuple[str, str, str]]:
+        """通知のメールが count 通以上届くまで待つ（基盤のイベントループの上で送られるため）。"""
+        import time as real_time
+
+        deadline = real_time.monotonic() + seconds
+        while len(self.mail.sent) < count and real_time.monotonic() < deadline:
+            real_time.sleep(0.02)
+        return self.mail.sent
 
     def close(self) -> None:
         if self._main_client is not None:

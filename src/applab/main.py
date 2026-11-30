@@ -1,5 +1,6 @@
 """基盤の入口。API と画面の配信を組み立て、起動時の初期化と整合を呼ぶ。"""
 
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -68,7 +69,8 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
     Args:
         settings: 基盤の設定。
         **overrides: 差し替える部品（``docker``、``git``、``nas``、``claudecodeui``、``spawn``、``sleep``、
-            ``clock``、``mail``、``probe``、``retry_wait``、``open_socket``）。テストで渡す。
+            ``clock``、``mail``、``probe``、``retry_wait``、``open_socket``、``relay_port``、``monitor_interval``）。
+            テストで渡す。
 
     Returns:
         業務の処理の一式。
@@ -117,9 +119,12 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
         relay_records,
         **environment_options,
     )
-    relay_options = {"open_socket": overrides["open_socket"]} if "open_socket" in overrides else {}
+    relay_options = {key: overrides[key] for key in ("open_socket",) if key in overrides}
+    if "relay_port" in overrides:
+        relay_options["port"] = overrides["relay_port"]
     relay = RelayServer(sessions, RelayPolicy(), relay_records, production_provisioner.relay_socket, **relay_options)
-    monitor = ProductionMonitor(sessions, settings, probe, notifier, relay_records)
+    monitor_options = {"interval": overrides["monitor_interval"]} if "monitor_interval" in overrides else {}
+    monitor = ProductionMonitor(sessions, settings, probe, notifier, relay_records, **monitor_options)
 
     users = UserService(sessions, hasher, shares, environment_service, productions=productions)
     connection_settings = ConnectionSettingsService(sessions)
@@ -169,7 +174,7 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
 def initialize(services: SimpleNamespace) -> None:
     """起動時の初期化と整合を行う。
 
-    利用者が 1 人も居なければ最初の管理者を作り、環境の状態と Docker の資源を合わせ、
+    利用者が 1 人も居なければ最初の管理者を作り、環境と本番環境の状態と Docker の資源を合わせ、
     SMB サーバーの利用者を確かめる。DB と署名の鍵のファイルは、一式を組み立てるときに作ってある。
     """
     settings: Settings = services.settings
@@ -179,9 +184,30 @@ def initialize(services: SimpleNamespace) -> None:
     except Exception as error:
         logger.error("起動時の整合に失敗しました: %s", type(error).__name__)
     try:
+        services.productions.reconcile_productions_on_startup()
+    except Exception as error:
+        logger.error("本番環境の起動時の整合に失敗しました: %s", type(error).__name__)
+    try:
         services.shares.reconcile_users()
     except Exception as error:
         logger.error("SMB サーバーの利用者を確かめられませんでした: %s", type(error).__name__)
+
+
+async def start_background_tasks(services: SimpleNamespace) -> None:
+    """通知のイベントループを覚え、本番の調査の中継のサーバーと監視の処理を始める。"""
+    services.notifier.attach_loop(asyncio.get_running_loop())
+    try:
+        await services.relay.start()
+    except OSError as error:
+        logger.error("本番の調査の中継を始められませんでした: %s", type(error).__name__)
+    services.monitor.start()
+
+
+async def stop_background_tasks(services: SimpleNamespace) -> None:
+    """監視の処理を止め、中継のサーバーを閉じ、通知のイベントループを忘れる（始めたのと逆の順）。"""
+    await services.monitor.stop()
+    await services.relay.stop()
+    services.notifier.attach_loop(None)
 
 
 def create_app(settings: Optional[Settings] = None, services: Optional[SimpleNamespace] = None) -> FastAPI:
@@ -202,7 +228,11 @@ def create_app(settings: Optional[Settings] = None, services: Optional[SimpleNam
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         logger.info("基盤を起動します")
         initialize(services)
-        yield
+        await start_background_tasks(services)
+        try:
+            yield
+        finally:
+            await stop_background_tasks(services)
 
     app = FastAPI(title="AI アプリ開発環境の払い出し基盤", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.services = services

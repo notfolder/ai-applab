@@ -3,6 +3,7 @@
     python -m applab.cli list
     python -m applab.cli stop <持ち主> <環境の名前>
     python -m applab.cli delete <持ち主> <環境の名前>
+    python -m applab.cli send-test-mail <宛先>
 """
 
 import argparse
@@ -10,7 +11,10 @@ import sys
 from types import SimpleNamespace
 from typing import Optional, Sequence, TextIO
 
+from mail_client import MailError
+
 from applab.errors import DomainError
+from applab.services.connection_settings import EMAIL_PATTERN
 
 
 def run(
@@ -27,18 +31,33 @@ def run(
     Returns:
         終了コード（成功 0、失敗 1）。
     """
-    parser = argparse.ArgumentParser(prog="python -m applab.cli", description="環境の一覧、停止、削除")
+    parser = argparse.ArgumentParser(
+        prog="python -m applab.cli", description="環境の一覧、停止、削除、通知のメールの確認"
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list", help="すべての利用者の環境の一覧")
     for name, description in (("stop", "環境を停止する"), ("delete", "環境を削除する")):
         sub = commands.add_parser(name, help=description)
         sub.add_argument("owner", help="持ち主のユーザー名")
         sub.add_argument("name", help="環境の名前")
+    mail = commands.add_parser("send-test-mail", help="通知のメールを送れるかを確かめる")
+    mail.add_argument("to", help="宛先のメールアドレス")
     try:
         args = parser.parse_args(list(argv))
     except SystemExit:
         return 1
 
+    if args.command == "send-test-mail":
+        if not EMAIL_PATTERN.match(args.to):
+            print("メールアドレスの形式が違います", file=err)
+            return 1
+        try:
+            services.notifier.send_test_message(args.to)
+        except MailError as error:
+            print(str(error), file=err)
+            return 1
+        print("送りました", file=out)
+        return 0
     try:
         if args.command == "list":
             for environment in services.environments.list_all():

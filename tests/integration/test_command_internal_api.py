@@ -1188,5 +1188,5 @@ def test_持ち主の変更の上限と実行中の断りと成功(platform, ins
     result = transfer(inside, admin_headers)
     assert result.status_code == 200, result.text
     assert result.json()["owner"] == "jiro"
-    assert platform.mail.sent[-1][0] == "jiro@example.test"
+    assert platform.wait_for_mail()[-1][0] == "jiro@example.test"
     assert platform.mail.sent[-1][1].endswith("持ち主になりました")

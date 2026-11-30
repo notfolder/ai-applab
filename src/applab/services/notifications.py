@@ -27,6 +27,7 @@ DOTENV_REVERTED = "起動しなかったので本番の .env を前に戻しま�
 STARTUP_FAILED = "起動しませんでした"
 OWNER_CHANGED = "持ち主になりました"
 DATA_NOT_RESTORED = "本番のデータは戻っていません"
+TEST_SUBJECT = "[applab] 通知のメールの確認"
 
 
 @dataclass(frozen=True)
@@ -154,6 +155,27 @@ class NotificationService:
             ]
         )
         return NotificationMessage(to, _subject(name, OWNER_CHANGED), body + "\n", None)
+
+    # ---- 確認のメール ----
+
+    def send_test_message(self, to: str) -> None:
+        """基盤の ``.env`` のメールサーバーの設定で、確認のメールを 1 通送る（送り直さない）。
+
+        Args:
+            to: 宛先のメールアドレス。
+
+        Raises:
+            MailError: 送れなかったとき（メールサーバーの応答か例外の内容）。
+        """
+        if not self._settings.smtp_host:
+            raise MailError("メールサーバーが設定されていません（SMTP_HOST が空です）")
+        body = "\n".join(
+            [
+                f"日時: {self._clock().strftime('%Y-%m-%d %H:%M')}",
+                "基盤から通知のメールを送れることを確かめるためのメールです。",
+            ]
+        )
+        self._mail.send_message(to, TEST_SUBJECT, body + "\n")
 
     # ---- 送信の依頼 ----
 
