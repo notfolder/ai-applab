@@ -131,10 +131,17 @@ def test_本番環境があるあいだはメールアドレスを消せない(p
         service.save(owner, {"ai_mode": "subscription"})
     assert (caught.value.status, caught.value.message, caught.value.field) == (
         400,
-        "本番環境があるあいだは、メールアドレスを消せません",
+        "本番環境があるあいだは、Git の接続先とメールアドレスを消せません",
         "git_user_email",
     )
     assert service.get(owner)["git_user_email"] == "taro@example.test"
     # メールアドレスを残す変更はできる
     service.save(owner, {**GIT, "git_user_email": "new@example.test"})
     assert service.get(owner)["git_user_email"] == "new@example.test"
+    # Git のホストの変更は通す
+    service.save(owner, {**GIT, "git_host": "gitlab.example.test:8443"})
+    assert service.get(owner)["git_host"] == "gitlab.example.test:8443"
+    # メールアドレスを空にする保存（Git の種類を残したまま）は断る
+    with pytest.raises(DomainError) as caught:
+        service.save(owner, {**GIT, "git_user_email": ""})
+    assert caught.value.field == "git_user_email"

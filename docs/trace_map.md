@@ -317,7 +317,7 @@
 | `DS-FN-EVALUATE-MONITORING-ROUND` | `src/applab/services/monitoring.py::ProductionMonitor.evaluate_monitoring_round` | 関数 |
 | `DS-BT-PRODUCTION-MONITORING` | `src/applab/services/monitoring.py::ProductionMonitor.start` | バッチ（60 秒ごとの監視と、90 日を過ぎた中継の記録の削除） |
 | `DS-FN-REQUIRE-NO-PRODUCTION` | `src/applab/services/environments.py::EnvironmentService.require_no_production` | 関数 |
-| `DS-FN-KEEP-NOTIFICATION-ADDRESS` | `src/applab/services/connection_settings.py::ConnectionSettingsService.keep_notification_address` | 関数 |
+| `DS-FN-KEEP-GIT-CONNECTION-AND-ADDRESS` | `src/applab/services/connection_settings.py::ConnectionSettingsService.keep_git_connection_and_address` | 関数 |
 | `DS-MD-OWNER-TRANSFER-SERVICE` | `src/applab/services/owner_transfer.py` | 持ち主の変更 |
 | `DS-CL-OWNER-TRANSFER-SERVICE` | `src/applab/services/owner_transfer.py::OwnerTransferService` | クラス |
 | `DS-FN-TRANSFER-ENVIRONMENT-OWNER` | `src/applab/services/owner_transfer.py::OwnerTransferService.transfer_environment_owner` | 関数 |

@@ -1249,3 +1249,14 @@ def test_コマンドの環境の作成で名前の誤りはURLの誤りより�
     _environment_id, headers = env
     response = inside.post("/internal/environments", json={"name": "Bad", "repository_url": "-x"}, headers=headers)
     assert_error(response, 400, "名前は半角の英小文字、数字、ハイフンで 3〜30 文字にしてください", "name")
+
+
+def test_本番環境があるあいだはコマンドでもGitの接続先を消せずホストの変更は通す(platform, taro, inside, prod_env):
+    _environment_id, headers = prod_env
+    create_prod(inside, headers)
+    response = inside.put("/internal/connection-settings/git", json={"kind": "none"}, headers=headers)
+    assert_error(response, 400, "本番環境があるあいだは、Git の接続先とメールアドレスを消せません")
+    payload = {"kind": "gitlab", "host": "gitlab.example.test", "token": "token-0002", "name": "太郎", "email": "taro@example.test"}
+    response = inside.put("/internal/connection-settings/git", json=payload, headers=headers)
+    assert response.status_code == 200, response.text
+    assert taro.get("/api/connection-settings").json()["git_host"] == "gitlab.example.test"

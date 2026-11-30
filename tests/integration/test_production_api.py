@@ -206,9 +206,15 @@ def test_本番環境がある環境の削除は断る(platform, taro, env, prod
     assert_error(taro.request("DELETE", f"/api/environments/{env}", json={"name": "stock"}), 400, "先に本番環境を削除してください")
 
 
-def test_本番環境があるあいだはメールアドレスを消せない(platform, taro, env, prod):
+def test_本番環境があるあいだはGitの接続先とメールアドレスを消せない(platform, taro, env, prod):
+    message = "本番環境があるあいだは、Git の接続先とメールアドレスを消せません"
     response = taro.put("/api/connection-settings", json={"ai_mode": "subscription"})
-    assert_error(response, 400, "本番環境があるあいだは、メールアドレスを消せません", "git_user_email")
+    assert_error(response, 400, message, "git_user_email")
+    response = taro.put("/api/connection-settings", json={**GIT_SETTINGS, "git_kind": ""})
+    assert_error(response, 400, message, "git_user_email")
+    response = taro.put("/api/connection-settings", json={**GIT_SETTINGS, "git_host": "gitlab.example.test"})
+    assert response.status_code == 200, response.text
+    assert response.json()["git_host"] == "gitlab.example.test"
 
 
 # ---- 利用者の管理 API（持ち主の変更） ----
