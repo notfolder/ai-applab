@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from applab.config import Settings
 from applab.database import session_scope
 from applab.errors import DomainError, busy, invalid, not_environment_owner
-from applab.models import ConnectionSettings, Environment, SharePermission, User
+from applab.models import ConnectionSettings, Environment, ProductionEnvironment, SharePermission, User
 from applab.services.provisioner import EnvironmentProvisioner
 from applab.services.published_apps import app_view
 from applab.services.shares import ShareService
@@ -75,6 +75,7 @@ class EnvironmentService:
     # ---- 応答の形 ----
 
     def _view(self, environment: Environment) -> dict[str, Any]:
+        production = environment.production
         return {
             "id": environment.id,
             "owner": environment.owner.username,
@@ -86,6 +87,16 @@ class EnvironmentService:
             "app_count": len(environment.apps),
             "screen_port": environment.screen_port,
             "screen_url": self._settings.url_for_port(environment.screen_port) + "/",
+            "production": (
+                {
+                    "id": production.id,
+                    "state": production.state,
+                    "monitoring_state": production.monitoring_state,
+                    "busy": production.busy_operation is not None,
+                }
+                if production is not None
+                else None
+            ),
         }
 
     @staticmethod
@@ -405,9 +416,23 @@ class EnvironmentService:
                 （依頼したコマンドが対象の環境の中で動いているとき、応答が届く前に消さないため）。
         """
         environment = self.load_owned_environment(user_id, environment_id)
+        self.require_no_production(environment_id)
         if confirm_name != environment["name"]:
             raise invalid("環境の名前が違います", "name")
         self._delete(environment_id, wait=False, reply_wait=reply_wait)
+
+    def require_no_production(self, environment_id: int) -> None:
+        """環境に本番環境が無いことを確かめる。
+
+        Raises:
+            DomainError: 本番環境があるとき（「先に本番環境を削除してください」）。
+        """
+        with session_scope(self._sessions) as db:
+            exists = db.scalar(
+                select(ProductionEnvironment.id).where(ProductionEnvironment.environment_id == environment_id)
+            )
+        if exists is not None:
+            raise invalid("先に本番環境を削除してください", "name")
 
     def _delete(self, environment_id: int, wait: bool, reply_wait: bool = False) -> None:
         self.begin_operation(environment_id, "delete", ("running", "stopped", "error"))
@@ -474,6 +499,7 @@ class EnvironmentService:
             削除できたら True。
         """
         environment_id = self._find_by_owner_and_name(owner_username, name)
+        self.require_no_production(environment_id)
         self._delete(environment_id, wait=True)
         return self._state_of(environment_id) is None
 

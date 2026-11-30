@@ -553,3 +553,42 @@ def test_起動時にネットワークにつなげなくてもほかの環境�
     platform.services.environments.reconcile_on_startup()
     assert platform.docker.containers[platform.container(second)] == "running"
     assert state_of(platform, first) == ("running", None)
+
+
+def add_production(platform, environment_id, state="running"):
+    from applab.database import session_scope
+    from applab.models import ProductionEnvironment
+
+    with session_scope(platform.services.sessions) as db:
+        production = ProductionEnvironment(environment_id=environment_id, state=state, memory_gb=2, cpus=1, subnet_index=environment_id)
+        db.add(production)
+        db.flush()
+        return production.id
+
+
+def test_本番環境がある環境の削除は先に本番環境を削除してくださいで断る(platform, owner, running):
+    add_production(platform, running)
+    with pytest.raises(DomainError) as caught:
+        platform.services.environments.delete_environment(owner, running, "dev-env")
+    assert (caught.value.status, caught.value.message) == (400, "先に本番環境を削除してください")
+    with pytest.raises(DomainError) as caught:
+        platform.services.environments.delete_by_admin("taro", "dev-env")
+    assert caught.value.message == "先に本番環境を削除してください"
+    assert platform.row(running) is not None
+
+
+def test_本番環境の確認は持ち主の確認のあと(platform, owner, running):
+    add_production(platform, running)
+    other = platform.add_user("jiro")
+    with pytest.raises(DomainError) as caught:
+        platform.services.environments.delete_environment(other, running, "dev-env")
+    assert caught.value.status == 403
+
+
+def test_一覧と詳細に本番環境の要約がある(platform, owner, running):
+    environments = platform.services.environments
+    assert environments.list_environments(owner)[0]["production"] is None
+    production_id = add_production(platform, running)
+    summary = environments.list_environments(owner)[0]["production"]
+    assert summary == {"id": production_id, "state": "running", "monitoring_state": "unmonitored", "busy": False}
+    assert environments.get_detail(owner, running)["production"]["state"] == "running"

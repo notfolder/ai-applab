@@ -103,3 +103,38 @@ def test_接続設定は利用者ごとに別(platform, user_id):
     service.save(other, {"ai_mode": "subscription"})
     assert service.get(user_id)["ai_mode"] == "endpoint"
     assert service.get(user_id)["ai_key_masked"].endswith("1111")
+
+
+GIT = {
+    "ai_mode": "subscription",
+    "git_kind": "gitlab",
+    "git_host": "git.test",
+    "git_token": "token-0001",
+    "git_user_name": "太郎",
+    "git_user_email": "taro@example.test",
+}
+
+
+def test_本番環境があるあいだはメールアドレスを消せない(platform):
+    from applab.models import ProductionEnvironment
+
+    owner = platform.add_user("taro")
+    service = platform.services.connection_settings
+    service.save(owner, GIT)
+    environment_id = platform.create_environment(owner)
+    # 本番環境が無ければ消せる
+    service.save(owner, {"ai_mode": "subscription"})
+    service.save(owner, GIT)
+    with session_scope(platform.services.sessions) as db:
+        db.add(ProductionEnvironment(environment_id=environment_id, state="running", memory_gb=2, cpus=1, subnet_index=0))
+    with pytest.raises(DomainError) as caught:
+        service.save(owner, {"ai_mode": "subscription"})
+    assert (caught.value.status, caught.value.message, caught.value.field) == (
+        400,
+        "本番環境があるあいだは、メールアドレスを消せません",
+        "git_user_email",
+    )
+    assert service.get(owner)["git_user_email"] == "taro@example.test"
+    # メールアドレスを残す変更はできる
+    service.save(owner, {**GIT, "git_user_email": "new@example.test"})
+    assert service.get(owner)["git_user_email"] == "new@example.test"

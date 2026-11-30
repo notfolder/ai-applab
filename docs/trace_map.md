@@ -312,3 +312,5 @@
 | `DS-CL-PRODUCTION-MONITOR` | `src/applab/services/monitoring.py::ProductionMonitor` | クラス |
 | `DS-FN-EVALUATE-MONITORING-ROUND` | `src/applab/services/monitoring.py::ProductionMonitor.evaluate_monitoring_round` | 関数 |
 | `DS-BT-PRODUCTION-MONITORING` | `src/applab/services/monitoring.py::ProductionMonitor.start` | バッチ（60 秒ごとの監視と、90 日を過ぎた中継の記録の削除） |
+| `DS-FN-REQUIRE-NO-PRODUCTION` | `src/applab/services/environments.py::EnvironmentService.require_no_production` | 関数 |
+| `DS-FN-KEEP-NOTIFICATION-ADDRESS` | `src/applab/services/connection_settings.py::ConnectionSettingsService.keep_notification_address` | 関数 |

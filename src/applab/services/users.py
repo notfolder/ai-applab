@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from applab.database import session_scope
 from applab.errors import DomainError, invalid, unauthenticated
-from applab.models import User
+from applab.models import Environment, ProductionEnvironment, User
 from applab.security import PasswordHasher
 from applab.services.environments import EnvironmentService
 from applab.services.shares import ShareService
@@ -41,6 +41,7 @@ class UserService:
         shares: ShareService,
         environments: EnvironmentService,
         spawn: Optional[Callable[[Callable[[], None]], None]] = None,
+        productions: Any = None,
     ) -> None:
         """使う部品を受け取る。
 
@@ -50,12 +51,14 @@ class UserService:
             shares: SMB サーバーの操作。
             environments: 環境の状態と操作。
             spawn: 時間のかかる処理を裏で実行する関数。空なら環境の処理と同じ方法を使う。
+            productions: 本番環境の状態と操作（無効化で本番環境も停止する）。
         """
         self._sessions = sessions
         self._hasher = hasher
         self._shares = shares
         self._environments = environments
         self._spawn = spawn or environments.spawn
+        self._productions = productions
 
     @staticmethod
     def validate_password(password: Any, field: str = "password") -> str:
@@ -94,9 +97,32 @@ class UserService:
             return user_view(user) if user is not None and user.is_active else None
 
     def list_users(self) -> list[dict[str, Any]]:
-        """利用者の一覧を返す。"""
+        """利用者の一覧を、本番環境を持つかを付けて返す。"""
         with session_scope(self._sessions) as db:
-            return [user_view(u) for u in db.scalars(select(User).order_by(User.id))]
+            owners = set(
+                db.scalars(
+                    select(Environment.owner_id).join(
+                        ProductionEnvironment, ProductionEnvironment.environment_id == Environment.id
+                    )
+                )
+            )
+            views = []
+            for user in db.scalars(select(User).order_by(User.id)):
+                view = user_view(user)
+                view["has_production"] = user.id in owners
+                views.append(view)
+            return views
+
+    def list_environments_of(self, user_id: int) -> list[dict[str, Any]]:
+        """利用者の環境の一覧（番号、名前、本番環境の有無）を返す（持ち主の変更の画面用）。"""
+        with session_scope(self._sessions) as db:
+            self._require(db, user_id)
+            return [
+                {"id": environment.id, "name": environment.name, "has_production": environment.production is not None}
+                for environment in db.scalars(
+                    select(Environment).where(Environment.owner_id == user_id).order_by(Environment.id)
+                )
+            ]
 
     def register(self, username: Any, display_name: Any, password: Any, is_admin: Any = False) -> dict[str, Any]:
         """利用者を登録し、SMB サーバーにも同じユーザー名とパスワードを設定する。
@@ -131,7 +157,7 @@ class UserService:
             return user_view(user)
 
     def disable(self, acting_user_id: int, user_id: int) -> dict[str, Any]:
-        """利用者を無効にし、SMB サーバーの利用者も無効にして、その人の稼働中の環境を停止する。
+        """利用者を無効にし、SMB サーバーの利用者も無効にして、その人の稼働中の環境と本番環境を停止する。
 
         Args:
             acting_user_id: 操作している管理者の番号。
@@ -148,7 +174,14 @@ class UserService:
             db.flush()
             self._shares.disable_user(user.username)
             view = user_view(user)
-        self._spawn(lambda: self._environments.stop_environments_of_user(user_id))
+        productions = self._productions
+
+        def stop_all() -> None:
+            self._environments.stop_environments_of_user(user_id)
+            if productions is not None:
+                productions.stop_productions_of_user(user_id)
+
+        self._spawn(stop_all)
         return view
 
     def enable(self, user_id: int) -> dict[str, Any]:
