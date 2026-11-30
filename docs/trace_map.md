@@ -79,10 +79,10 @@
 | `DS-SC-USERS-TABLE` | `src/applab/models.py::User` | データクラス |
 | `DS-SC-CONNECTION-SETTINGS-TABLE` | `src/applab/models.py::ConnectionSettings` | データクラス |
 | `DS-SC-ENVIRONMENTS-TABLE` | `src/applab/models.py::Environment` | データクラス |
-| `DS-SC-PUBLISHED-APPS-TABLE` | `src/applab/models.py::PublishedApp` | データクラス |
+| `DS-SC-PUBLISHED-APPS-TABLE-WITH-PRODUCTION` | `src/applab/models.py::PublishedApp` | データクラス |
 | `DS-SC-APP-VIEWERS-TABLE` | `src/applab/models.py::AppViewer` | データクラス |
 | `DS-SC-SHARE-PERMISSIONS-TABLE` | `src/applab/models.py::SharePermission` | データクラス |
-| `DS-SC-NAS-MOUNTS-TABLE` | `src/applab/models.py::NasMount` | データクラス |
+| `DS-SC-NAS-MOUNTS-TABLE-WITH-PRODUCTION` | `src/applab/models.py::NasMount` | データクラス |
 | `DS-FN-CREATE-ENVIRONMENT-WITH-UI-LANGUAGE` | `src/applab/services/environments.py::EnvironmentService.create_environment` | 関数 |
 | `DS-FN-STOP-ENVIRONMENT-WITH-REPLY-WAIT` | `src/applab/services/environments.py::EnvironmentService.stop_environment` | 関数 |
 | `DS-FN-RESUME-ENVIRONMENT` | `src/applab/services/environments.py::EnvironmentService.resume_environment` | 関数 |
@@ -95,7 +95,7 @@
 | `DS-FN-RUN-PROVISIONING-WITH-UI-LANGUAGE` | `src/applab/services/provisioner.py::EnvironmentProvisioner.run_provisioning` | 関数 |
 | `DS-FN-WRITE-UI-LANGUAGE` | `src/applab/services/provisioner.py::EnvironmentProvisioner.write_ui_language` | 関数 |
 | `DS-FN-READ-UI-LANGUAGE` | `src/applab/services/provisioner.py::EnvironmentProvisioner.read_ui_language` | 関数 |
-| `DS-FN-BUILD-CONTAINER-SPEC` | `src/applab/services/provisioner.py::EnvironmentProvisioner.build_container_spec` | 関数 |
+| `DS-FN-BUILD-CONTAINER-SPEC-WITH-RELAY` | `src/applab/services/provisioner.py::EnvironmentProvisioner.build_container_spec` | 関数 |
 | `DS-FN-START-FIRST-CONVERSATION` | `src/applab/services/provisioner.py::EnvironmentProvisioner.start_first_conversation` | 関数 |
 | `DS-FN-CHECK-UNSAVED-CHANGES` | `src/applab/services/provisioner.py::EnvironmentProvisioner.check_unsaved_changes` | 関数 |
 | `DS-FN-APPLY-SKILL-SET-TO-HOME` | `src/applab/services/skill_sets.py::SkillSetService.apply_skill_set` | 関数 |
@@ -376,3 +376,9 @@
 | `DS-TS-OWNER-TRANSFER-E2E` | `e2e/test_owner_transfer.py::test_owner_transfer` | E2E テスト |
 | `DS-TS-COMMON-SKILLS-GUIDE-PRODUCTION-E2E` | `e2e/test_production.py::test_common_skills_guide_production` | E2E テスト |
 | `DS-TS-MOCK-MAIL-SERVER` | `e2e/test_production.py::test_auto_rollback` | テスト用のメールサーバー（Mailpit）に届いたメールを API で確かめるテスト |
+| `DS-SC-PRODUCTION-ENVIRONMENTS-TABLE` | `src/applab/models.py::ProductionEnvironment` | データクラス |
+| `DS-SC-RELEASED-VERSIONS-TABLE` | `src/applab/models.py::ReleasedVersion` | データクラス |
+| `DS-SC-PRODUCTION-DOTENV-ITEMS-TABLE` | `src/applab/models.py::ProductionDotenvItem` | データクラス |
+| `DS-SC-RELAY-RECORDS-TABLE` | `src/applab/models.py::RelayRecord` | データクラス |
+| `DS-FN-MIGRATE-SCHEMA-FOR-PRODUCTION` | `src/applab/database.py::migrate_schema_for_production` | 関数 |
+| `DS-SC-SETTINGS-FILE-WITH-PRODUCTION` | `src/applab/config.py::Settings` | 設定ファイルと .env の項目（本番環境の上限、本番環境用のアドレスの範囲、メールの設定を含む） |
