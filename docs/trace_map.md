@@ -234,3 +234,8 @@
 | `DS-TS-NESTED-DOCKER-AFTER-RECREATION-E2E` | `e2e/test_apps_and_storage.py::test_nested_docker_after_recreation` | E2E テスト |
 | `DS-TS-MOCK-AI-SERVER` | `e2e/test_environments.py::test_environment_creation_with_set` | 模擬の AI サーバーに会話の要求が届くことを確かめるテスト |
 | `DS-TS-MOCK-GIT-SERVER` | `e2e/test_environments.py::test_announcements_and_set_update` | 模擬の Git サーバーからの取得と、新しい版の追加を確かめるテスト |
+| `DS-MD-MAIL-CLIENT` | `external/mail/src/mail_client.py` | メールの連携ライブラリ |
+| `DS-CL-MAIL-CLIENT` | `external/mail/src/mail_client.py::MailClient` | クラス |
+| `DS-CL-MAIL-CLIENT` | `external/mail/src/mail_client.py::MailError` | 連携ライブラリの例外 |
+| `DS-CL-MAIL-CLIENT` | `external/mail/src/mail_client.py::MailServerSettings` | メールサーバーの設定 |
+| `DS-IF-MAIL-SEND-MESSAGE` | `external/mail/src/mail_client.py::MailClient.send_message` | 連携ライブラリの操作 |

@@ -58,4 +58,11 @@
 
 ## 7. 既存ライブラリの候補
 
-設計の段階で調べて書き足す（依頼者の回答: 候補も禁止のものも無い）。
+依頼者の回答: 候補も禁止のものも無い。設計の判断（`.history/20261130-production-environment/design_decisions.md`）で次のとおり決めた。
+
+| 候補 | 採否 | 理由 |
+|---|---|---|
+| Python の標準ライブラリ `smtplib` | 採用（`asyncio.to_thread` で別のスレッドで動かし、その上に薄い包み `external/mail/src/mail_client.py` を作る） | 依存が増えない。接続テスト（この文書の 3）で使ったものと同じ。送るのは 1 日に数十通 |
+| aiosmtplib | 採らない | 5.1.3 が最新で、5.1.2 より前に STARTTLS の脆弱性があった。https://tracker.debian.org/pkg/aiosmtplib （確認日 2026-11-30） |
+
+承認日: 2026-11-30

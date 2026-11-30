@@ -18,10 +18,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY src/ /app/src/
 COPY external/docker/src/ /app/external/docker/src/
 COPY external/claudecodeui/src/ /app/external/claudecodeui/src/
+COPY external/mail/src/ /app/external/mail/src/
 COPY external/nas/src/ /app/external/nas/src/
 COPY external/skill-set-repository/src/ /app/external/skill-set-repository/src/
 COPY environment/common-skills/ /app/common-skills/
-ENV PYTHONPATH=/app/src:/app/external/docker/src:/app/external/claudecodeui/src:/app/external/nas/src:/app/external/skill-set-repository/src \
+ENV PYTHONPATH=/app/src:/app/external/docker/src:/app/external/claudecodeui/src:/app/external/mail/src:/app/external/nas/src:/app/external/skill-set-repository/src \
     PYTHONUNBUFFERED=1
 
 # ---- 単体テストと結合テスト ----
@@ -32,7 +33,7 @@ COPY environment/ /app/environment/
 COPY tests/ /app/tests/
 # 環境の中のコマンド（environment/tools）は、基盤のパッケージと同じ名前の applab.py を含むので PYTHONPATH に入れない。
 # テストがファイルの場所から読み込む
-ENV PYTHONPATH=/app/src:/app/external/docker/src:/app/external/claudecodeui/src:/app/external/nas/src:/app/external/skill-set-repository/src \
+ENV PYTHONPATH=/app/src:/app/external/docker/src:/app/external/claudecodeui/src:/app/external/mail/src:/app/external/nas/src:/app/external/skill-set-repository/src \
     PYTHONDONTWRITEBYTECODE=1
 CMD ["pytest", "tests"]
 
