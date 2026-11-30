@@ -212,9 +212,9 @@ def test_workspace_smb_share(make_user: Callable[..., dict[str, str]], login: Ca
     smbclient.reset_connection_cache()
 
     # 2. 環境の中でそのファイルを確かめる
-    assert run_in_environment(environment["id"], "cat /workspace/from-pc.txt")[1] == "hello from pc"
-    assert run_in_environment(environment["id"], "stat -c %u /workspace/from-pc.txt")[1].strip() == "1000"
-    assert run_in_environment(environment["id"], "echo more >> /workspace/from-pc.txt")[0] == 0
+    assert run_in_environment(environment["id"], "cat from-pc.txt")[1] == "hello from pc"
+    assert run_in_environment(environment["id"], "stat -c %u from-pc.txt")[1].strip() == "1000"
+    assert run_in_environment(environment["id"], "echo more >> from-pc.txt")[0] == 0
 
     # 3. B で同じ共有に接続する → 接続できない
     assert not smb_can_list(user_b["username"], PASSWORD, share)
@@ -233,7 +233,7 @@ def test_workspace_smb_share(make_user: Callable[..., dict[str, str]], login: Ca
         with smbclient.open_file(smb_path(share, "by-b.txt"), mode="w") as handle:
             handle.write("x")
     smbclient.reset_connection_cache()
-    assert run_in_environment(environment["id"], "test -e /workspace/by-b.txt")[0] != 0
+    assert run_in_environment(environment["id"], "test -e by-b.txt")[0] != 0
 
     # 6. A で B を「読み書き」に変え、B で書き込む
     page.get_by_test_id(f"share-permission-{user_b['username']}").select_option("write")
@@ -249,7 +249,7 @@ def test_workspace_smb_share(make_user: Callable[..., dict[str, str]], login: Ca
     with smbclient.open_file(smb_path(share, "by-b.txt"), mode="w") as handle:
         handle.write("written by b")
     smbclient.reset_connection_cache()
-    assert run_in_environment(environment["id"], "cat /workspace/by-b.txt")[1] == "written by b"
+    assert run_in_environment(environment["id"], "cat by-b.txt")[1] == "written by b"
 
     # 7. C で接続する → 接続できない
     assert not smb_can_list(user_c["username"], PASSWORD, share)
@@ -278,7 +278,7 @@ def test_nas_mount_by_command(make_user: Callable[..., dict[str, str]], login: C
     environment = create_environment(api, unique("env"))
     env_id = environment["id"]
     folder, late = unique("e2e"), unique("e2e-late")
-    assert run_in_environment(env_id, "echo keep > /workspace/keep.txt")[0] == 0
+    assert run_in_environment(env_id, "echo keep > keep.txt")[0] == 0
     # テスト用のフォルダを、NAS の検証用フォルダの下に作る（終わりに消す）
     code, output = run_on_nas(f"mkdir -p {folder}/sub && echo from-nas > {folder}/seed.txt")
     assert code == 0, output
@@ -292,7 +292,7 @@ def test_nas_mount_by_command(make_user: Callable[..., dict[str, str]], login: C
         _wait_recreated(api, env_id)
 
         # 3. 作業フォルダのファイルが残り、NAS に読み書きできる
-        assert run_in_environment(env_id, "cat /workspace/keep.txt")[1].strip() == "keep"
+        assert run_in_environment(env_id, "cat keep.txt")[1].strip() == "keep"
         assert api.get(f"/api/environments/{env_id}").json()["warnings"] == []
         assert run_in_environment(env_id, "cat /mnt/nas/data/seed.txt")[1].strip() == "from-nas"
         assert run_in_environment(env_id, "echo from-env > /mnt/nas/data/e2e.txt")[0] == 0
@@ -372,7 +372,7 @@ def test_nas_mount_by_command(make_user: Callable[..., dict[str, str]], login: C
         assert "/mnt/nas/data" not in run_in_environment(env_id, "applab nas list")[1]
         code, output = run_in_environment(env_id, "applab nas remove /mnt/nas/data")
         assert code == 1 and "そのマウントはありません" in output
-        assert run_in_environment(env_id, "cat /workspace/keep.txt")[1].strip() == "keep"
+        assert run_in_environment(env_id, "cat keep.txt")[1].strip() == "keep"
     finally:
         # テストが NAS に作ったフォルダとファイルを消す
         run_on_nas(f"rm -rf {folder} {late}")
@@ -389,13 +389,13 @@ def _nas_secrets() -> dict[str, str]:
 def _start_compose_app(environment_id: int) -> None:
     code, output = run_in_environment(
         environment_id,
-        "mkdir -p /workspace/capp && cat > /workspace/capp/compose.yaml <<'YAMLEOF'\n" + COMPOSE_FILE + "\nYAMLEOF\n"
-        "cd /workspace/capp && docker compose up -d 2>&1",
+        "mkdir -p capp && cat > capp/compose.yaml <<'YAMLEOF'\n" + COMPOSE_FILE + "\nYAMLEOF\n"
+        "cd capp && docker compose up -d 2>&1",
     )
     assert code == 0, output
     wait_until(
         lambda: run_in_environment(
-            environment_id, "cd /workspace/capp && docker compose ps --status running -q | wc -l"
+            environment_id, "cd capp && docker compose ps --status running -q | wc -l"
         )[1].strip()
         == "2",
         60,
@@ -485,6 +485,6 @@ def test_nested_docker_after_recreation(make_user: Callable[..., dict[str, str]]
         assert api.get(f"/api/environments/{env_id}").json()["warnings"] == []
         wait_until(lambda: "compose-app-ok" in _text_of(viewer, app["url"]), 60, 2, "作り直しのあとのアプリの表示")
         assert "busybox" in run_in_environment(env_id, "docker image ls")[1]
-        assert run_in_environment(env_id, "cd /workspace/capp && docker compose ps --status running -q | wc -l")[1].strip() == "2"
+        assert run_in_environment(env_id, "cd capp && docker compose ps --status running -q | wc -l")[1].strip() == "2"
     finally:
         run_on_nas(f"rm -rf {folder}")

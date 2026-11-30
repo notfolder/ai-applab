@@ -36,6 +36,12 @@ PRODUCTION_APP_DIR = os.path.join(os.path.dirname(__file__), "apps", "production
 RELEASE_TIMEOUT = 900
 # 片付けと NAS の用意に使う使い捨てのコンテナのイメージ（基盤のイメージ。名前で指す）
 HELPER_IMAGE = f"{STACK}-applab"
+# E2E のアプリのリポジトリを置く Git サーバー（app-git）。環境の中からは host.docker.internal で届く
+APP_GIT_PORT = int(os.environ.get("E2E_APP_GIT_PORT", "18096"))
+APP_GIT_HOST = f"host.docker.internal:{APP_GIT_PORT}"
+# テストのたびに作って消す Git サーバー用の固定の値（e2e/git-server/git-users と同じ）
+APP_GIT_TOKEN = "e2e-app-git-token"
+APP_GIT_HEADER = "Authorization: Basic " + base64.b64encode(f"oauth2:{APP_GIT_TOKEN}".encode()).decode()
 
 client = docker.from_env()
 
@@ -248,9 +254,14 @@ def wait_state(api: Api, environment_id: int, state: str, timeout: float = CREAT
     raise AssertionError(f"環境 {environment_id} が {timeout} 秒以内に {state} になりませんでした")
 
 
-def create_environment(api: Api, name: str, set_name: Optional[str] = None, wait: bool = True) -> dict[str, Any]:
-    """環境を作る。稼働中になるまで待つ。"""
-    response = api.post("/api/environments", {"name": name, "set_name": set_name})
+def create_environment(
+    api: Api, name: str, set_name: Optional[str] = None, wait: bool = True, repository_url: Optional[str] = None
+) -> dict[str, Any]:
+    """環境を作る。稼働中になるまで待つ。リポジトリの URL があれば、作業フォルダへ clone させる。"""
+    body: dict[str, Any] = {"name": name, "set_name": set_name}
+    if repository_url is not None:
+        body["repository_url"] = repository_url
+    response = api.post("/api/environments", body)
     assert response.status_code == 200, response.text
     environment = response.json()
     return wait_state(api, environment["id"], "running") if wait else environment
@@ -286,6 +297,26 @@ def environment_container(environment_id: int) -> Any:
     return client.containers.get(f"{STACK}-env-{environment_id}")
 
 
+_APP_DIRS: dict[int, str] = {}
+
+
+def app_dir(environment_id: int) -> str:
+    """環境の作業フォルダ（``/workspace/<環境の名前>``）を、環境のコンテナの環境変数 ``APPLAB_APP_DIR`` から読む。"""
+    if environment_id not in _APP_DIRS:
+        container = environment_container(environment_id)
+        container.reload()
+        pairs = (item.split("=", 1) for item in container.attrs["Config"]["Env"] if "=" in item)
+        value = dict(pairs).get("APPLAB_APP_DIR", "")
+        assert value.startswith("/workspace/"), value
+        _APP_DIRS[environment_id] = value
+    return _APP_DIRS[environment_id]
+
+
+def app_path(environment_id: int, relative: str = "") -> str:
+    """作業フォルダの中の場所を作る。"""
+    return app_dir(environment_id) + ("/" + relative.lstrip("/") if relative else "")
+
+
 def run_in_environment(
     environment_id: int,
     command: str,
@@ -293,13 +324,13 @@ def run_in_environment(
     detach: bool = False,
     extra_environment: Optional[dict[str, str]] = None,
 ) -> tuple[int, str]:
-    """環境のコンテナの中でコマンドを実行し、終了コードと出力を返す。"""
+    """環境のコンテナの中で、作業フォルダでコマンドを実行し、終了コードと出力を返す。"""
     home = "/home/node" if user == "node" else "/root"
     result = environment_container(environment_id).exec_run(
         ["bash", "-c", command],
         user=user,
         environment={"HOME": home, **(extra_environment or {})},
-        workdir="/workspace",
+        workdir=app_dir(environment_id),
         detach=detach,
     )
     if detach:
@@ -307,15 +338,19 @@ def run_in_environment(
     return int(result.exit_code), result.output.decode("utf-8", errors="replace")
 
 
-def applab(environment_id: int, *arguments: str, cwd: str = "/workspace") -> tuple[int, str, str]:
-    """環境のコンテナの中で、環境の利用者（node）として、作業フォルダで ``applab`` を実行する。
+def applab(environment_id: int, *arguments: str, cwd: Optional[str] = None) -> tuple[int, str, str]:
+    """環境のコンテナの中で、環境の利用者（node）として、作業フォルダ（既定）で ``applab`` を実行する。
 
     Returns:
         終了コード、標準出力、標準エラー出力。
     """
     command = "applab " + " ".join(shlex.quote(argument) for argument in arguments)
     result = environment_container(environment_id).exec_run(
-        ["bash", "-c", command], user="node", environment={"HOME": "/home/node"}, workdir=cwd, demux=True
+        ["bash", "-c", command],
+        user="node",
+        environment={"HOME": "/home/node"},
+        workdir=cwd or app_dir(environment_id),
+        demux=True,
     )
     stdout, stderr = result.output
     return (
@@ -334,10 +369,94 @@ def write_in_environment(environment_id: int, path: str, text: str) -> None:
 
 def make_workspace_repository(environment_id: int, ignore_dotenv: bool = True) -> None:
     """作業フォルダそのものを Git リポジトリにする。既定では ``.gitignore`` に ``.env`` を書く。"""
-    code, output = run_in_environment(environment_id, "git init -q /workspace")
+    code, output = run_in_environment(environment_id, f"git init -q {shlex.quote(app_dir(environment_id))}")
     assert code == 0, output
     if ignore_dotenv:
-        write_in_environment(environment_id, "/workspace/.gitignore", ".env\n")
+        write_in_environment(environment_id, app_path(environment_id, ".gitignore"), ".env\n")
+
+
+# ---- E2E のアプリのリポジトリを置く Git サーバー（app-git） ----
+
+def app_git_url(name: str) -> str:
+    """E2E の Git サーバーのリポジトリの、環境の中から届く URL。"""
+    return f"http://{APP_GIT_HOST}/git/{name}.git"
+
+
+def create_app_repository(name: Optional[str] = None) -> str:
+    """E2E の Git サーバーに、既定のブランチ main の空のリポジトリを作り、環境の中から届く URL を返す。
+
+    名前を ``private-`` で始めると、テスト用のアクセストークンでは読めないリポジトリになる。
+    """
+    repository = name or unique("app")
+    result = stack_container("app-git").exec_run(
+        ["git", "init", "-q", "--bare", "--initial-branch=main", f"/srv/git/{repository}.git"]
+    )
+    assert result.exit_code == 0, result.output
+    return app_git_url(repository)
+
+
+def run_in_app_git(command: str) -> tuple[int, str]:
+    """E2E の Git サーバーのコンテナの中でコマンドを実行する（別の作業コピーからの push などの準備）。"""
+    result = stack_container("app-git").exec_run(["sh", "-c", command])
+    return int(result.exit_code), result.output.decode("utf-8", errors="replace")
+
+
+def git_with_token(environment_id: int, arguments: str) -> tuple[int, str]:
+    """環境の中の作業フォルダで、E2E の Git サーバーのアクセストークンのヘッダーを付けて ``git`` を実行する。
+
+    E2E の Git サーバーは HTTP なので、環境の起動スクリプトが HTTPS 向けに用意した git の認証は使えないため。
+    """
+    return run_in_environment(
+        environment_id,
+        f"GIT_TERMINAL_PROMPT=0 git -c http.extraHeader={shlex.quote(APP_GIT_HEADER)} {arguments}",
+    )
+
+
+def set_origin(environment_id: int, url: str) -> None:
+    """作業フォルダのリポジトリのリモート ``origin`` を置く（あれば付け替える）。"""
+    quoted = shlex.quote(url)
+    code, output = run_in_environment(
+        environment_id, f"git remote add origin {quoted} 2>/dev/null || git remote set-url origin {quoted}"
+    )
+    assert code == 0, output
+
+
+def push_to_default_branch(environment_id: int, url: Optional[str] = None, source: str = "HEAD") -> str:
+    """作業フォルダの ``origin`` を E2E の Git サーバーに置き（無ければリポジトリを作る）、既定のブランチ main に push する。
+
+    Returns:
+        ``origin`` の URL。
+    """
+    code, current = run_in_environment(environment_id, "git remote get-url origin")
+    origin = url or (current.strip() if code == 0 and current.strip() else create_app_repository())
+    set_origin(environment_id, origin)
+    code, output = git_with_token(environment_id, f"push -q origin {shlex.quote(source)}:refs/heads/main")
+    assert code == 0, output
+    return origin
+
+
+def ensure_pushed_workspace(environment_id: int) -> str:
+    """作業フォルダを Git リポジトリにし、コミットが無ければ空のコミットを作り、既定のブランチに push する。
+
+    リモートに既定のブランチがあれば push しない。本番環境を作る前の準備に使う。
+
+    Returns:
+        ``origin`` の URL。
+    """
+    directory = shlex.quote(app_dir(environment_id))
+    code, output = run_in_environment(
+        environment_id,
+        f"test -d {directory}/.git || git init -q {directory}; "
+        "git rev-parse --verify -q HEAD >/dev/null || "
+        "git -c user.name=e2e -c user.email=e2e@example.test commit -q --allow-empty -m first",
+    )
+    assert code == 0, output
+    code, current = run_in_environment(environment_id, "git remote get-url origin")
+    if code == 0 and current.strip():
+        code, heads = git_with_token(environment_id, "ls-remote --heads origin main")
+        if code == 0 and heads.strip():
+            return current.strip()
+    return push_to_default_branch(environment_id)
 
 
 def environment_address(environment_id: int) -> str:
@@ -585,14 +704,14 @@ def wait_for_mail(address: str, subject_suffix: str, timeout: float = 120, count
 
 GIT_FOR_PRODUCTION = {
     "git_kind": "gitlab",
-    "git_host": "git.example.test",
-    "git_token": "e2e-git-token-0001",
+    "git_host": APP_GIT_HOST,
+    "git_token": APP_GIT_TOKEN,
     "git_user_name": "e2e user",
 }
 
 
 def register_address(api: Api, address: str) -> None:
-    """接続設定にメールアドレスを登録する（AI の接続方式は今のまま。Git の接続先は例示用の値）。"""
+    """接続設定に Git の接続先とメールアドレスを登録する（AI の接続方式は今のまま。Git の接続先は E2E の Git サーバー）。"""
     current = api.get("/api/connection-settings").json()
     body = {
         "ai_mode": current["ai_mode"],
@@ -628,7 +747,8 @@ def wait_production(
 
 
 def create_production(api: Api, environment_id: int) -> dict[str, Any]:
-    """本番環境を作り、稼働中になるまで待つ。"""
+    """作業フォルダをリモートの既定のブランチに push 済みにしてから本番環境を作り、稼働中になるまで待つ。"""
+    ensure_pushed_workspace(environment_id)
     response = api.post(f"/api/environments/{environment_id}/production")
     assert response.status_code == 200, response.text
     return wait_production(api, environment_id, "running", 180)
@@ -645,14 +765,17 @@ def run_in_production(production_id: int, command: str) -> tuple[int, str]:
     return int(result.exit_code), result.output.decode("utf-8", errors="replace")
 
 
-def commit_production_app(environment_id: int, version: str, broken: bool = False, message: str = "") -> str:
-    """テスト用のアプリを作業フォルダに置き、版の文字列を書き換えてコミットする。コミットを返す。
+def commit_production_app(
+    environment_id: int, version: str, broken: bool = False, message: str = "", push: bool = True
+) -> str:
+    """テスト用のアプリを作業フォルダに置き、版の文字列を書き換えてコミットし、既定のブランチに push する。
 
-    broken なら、Web のサービスがすぐ終わる（起動しない）版にする。
+    コミットを返す。broken なら、Web のサービスがすぐ終わる（起動しない）版にする。push が偽なら push しない。
     """
-    code, output = run_in_environment(environment_id, "test -d /workspace/.git || git init -q /workspace")
+    directory = shlex.quote(app_dir(environment_id))
+    code, output = run_in_environment(environment_id, f"test -d {directory}/.git || git init -q {directory}")
     assert code == 0, output
-    write_in_environment(environment_id, "/workspace/.gitignore", ".env\n")
+    write_in_environment(environment_id, app_path(environment_id, ".gitignore"), ".env\n")
     for name in ("compose.yaml", ".env.example", "Dockerfile", "server.py"):
         with open(os.path.join(PRODUCTION_APP_DIR, name), encoding="utf-8") as handle:
             text = handle.read()
@@ -660,7 +783,7 @@ def commit_production_app(environment_id: int, version: str, broken: bool = Fals
             text = text.replace('VERSION = "version-1"', f'VERSION = "{version}"')
         if name == "compose.yaml" and broken:
             text = text.replace("    build: .\n", '    build: .\n    command: ["sh", "-c", "exit 1"]\n')
-        write_in_environment(environment_id, f"/workspace/{name}", text)
+        write_in_environment(environment_id, app_path(environment_id, name), text)
     code, output = run_in_environment(
         environment_id,
         "git add -A && git -c user.name=e2e -c user.email=e2e@example.test commit -q --allow-empty -m "
@@ -668,12 +791,15 @@ def commit_production_app(environment_id: int, version: str, broken: bool = Fals
         + " && git rev-parse HEAD",
     )
     assert code == 0, output
-    return output.strip().splitlines()[-1]
+    commit = output.strip().splitlines()[-1]
+    if push:
+        push_to_default_branch(environment_id)
+    return commit
 
 
 def set_basic_dotenv(environment_id: int, password: str = "db-secret-pass-9876") -> None:
     """テスト用のアプリが要る本番の .env の項目を、環境の中のコマンドで置く。"""
-    write_in_environment(environment_id, "/workspace/.env", f"APPLAB_PROD_DB_PASSWORD={password}\n")
+    write_in_environment(environment_id, app_path(environment_id, ".env"), f"APPLAB_PROD_DB_PASSWORD={password}\n")
     for arguments in (
         ("prod", "env", "secret", "DB_PASSWORD"),
         ("prod", "env", "set", "DB_MAX_CONNECTIONS", "50"),
@@ -697,7 +823,7 @@ def app_cookies(api: Api) -> dict[str, str]:
 # ---- 本番環境のシナリオの共通の準備 ----
 
 def owner_with_address(make_user: Callable[..., dict[str, str]], prefix: str = "prod") -> tuple[dict[str, str], Api, str]:
-    """メールアドレスを登録した持ち主を作る。"""
+    """Git の接続先（E2E の Git サーバー）とメールアドレスを登録した持ち主を作る。"""
     owner = make_user(prefix)
     api = Api(owner["username"], PASSWORD)
     address = f"{owner['username']}@example.com"
@@ -708,11 +834,12 @@ def owner_with_address(make_user: Callable[..., dict[str, str]], prefix: str = "
 def released_production(
     api: Api, environment_id: int, version: str = "version-1", wait_minutes: int = 0
 ) -> tuple[dict[str, Any], str]:
-    """本番環境を作り、公開アプリ web と本番の .env を用意して、テスト用のアプリをリリースする。"""
+    """テスト用のアプリをコミットして既定のブランチに push し、本番環境を作り、公開アプリ web と本番の .env を
+    用意して、リリースする。"""
+    commit = commit_production_app(environment_id, version)
     production = create_production(api, environment_id)
     code, out, err = applab(environment_id, "app", "add", "web", "8000", "--prod")
     assert code == 0, out + err
-    commit = commit_production_app(environment_id, version)
     set_basic_dotenv(environment_id)
     if wait_minutes:
         assert applab(environment_id, "prod", "wait", str(wait_minutes))[0] == 0
