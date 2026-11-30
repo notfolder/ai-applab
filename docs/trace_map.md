@@ -284,8 +284,8 @@
 | `DS-SC-PRODUCTION-STORAGE` | `src/applab/services/production_provisioner.py::ProductionProvisioner.prepare_storage` | 本番環境のデータの置き場所（保存領域の中のフォルダの構成） |
 | `DS-MD-PRODUCTION-SERVICE` | `src/applab/services/production.py` | 本番環境の状態と操作 |
 | `DS-CL-PRODUCTION-SERVICE` | `src/applab/services/production.py::ProductionService` | クラス |
-| `DS-FN-CREATE-PRODUCTION` | `src/applab/services/production.py::ProductionService.create_production` | 関数 |
-| `DS-FN-RELEASE-PRODUCTION` | `src/applab/services/production.py::ProductionService.release_production` | 関数 |
+| `DS-FN-CREATE-PRODUCTION-AFTER-PUSH-CHECK` | `src/applab/services/production.py::ProductionService.create_production` | 関数 |
+| `DS-FN-RELEASE-PRODUCTION-FROM-DEFAULT-BRANCH` | `src/applab/services/production.py::ProductionService.release_production` | 関数 |
 | `DS-FN-ROLLBACK-PRODUCTION` | `src/applab/services/production.py::ProductionService.rollback_production` | 関数 |
 | `DS-FN-RUN-PRODUCTION-CHANGE` | `src/applab/services/production.py::ProductionService.set_dotenv_item` | 関数（本番の .env の変更） |
 | `DS-FN-RUN-PRODUCTION-CHANGE` | `src/applab/services/production.py::ProductionService.delete_dotenv_item` | 関数（本番の .env の削除） |
@@ -344,18 +344,18 @@
 | `DS-IF-PUBLISHED-APP-API-WITH-PRODUCTION` | `src/applab/api/published_apps.py::register_production_app` | API の入口 |
 | `DS-IF-USER-API-WITH-OWNER-TRANSFER` | `src/applab/api/users.py::list_user_environments` | API の入口 |
 | `DS-IF-USER-API-WITH-OWNER-TRANSFER` | `src/applab/api/users.py::transfer_environment_owner` | API の入口 |
-| `DS-IF-PRODUCTION-API` | `src/applab/api/production.py::create_production` | API の入口 |
-| `DS-IF-PRODUCTION-API` | `src/applab/api/production.py::get_production` | API の入口 |
-| `DS-IF-PRODUCTION-API` | `src/applab/api/production.py::delete_production` | API の入口 |
-| `DS-IF-PRODUCTION-API` | `src/applab/api/production.py::release_production` | API の入口 |
-| `DS-IF-PRODUCTION-API` | `src/applab/api/production.py::rollback_production` | API の入口 |
-| `DS-IF-PRODUCTION-API` | `src/applab/api/production.py::restart_production` | API の入口 |
-| `DS-IF-PRODUCTION-API` | `src/applab/api/production.py::stop_production` | API の入口 |
-| `DS-IF-PRODUCTION-API` | `src/applab/api/production.py::resume_production` | API の入口 |
-| `DS-IF-PRODUCTION-API` | `src/applab/api/production.py::set_dotenv_item` | API の入口 |
-| `DS-IF-PRODUCTION-API` | `src/applab/api/production.py::delete_dotenv_item` | API の入口 |
-| `DS-IF-PRODUCTION-API` | `src/applab/api/production.py::set_limits` | API の入口 |
-| `DS-IF-PRODUCTION-API` | `src/applab/api/production.py::set_startup_wait` | API の入口 |
+| `DS-IF-PRODUCTION-API-WITH-DEFAULT-BRANCH` | `src/applab/api/production.py::create_production` | API の入口 |
+| `DS-IF-PRODUCTION-API-WITH-DEFAULT-BRANCH` | `src/applab/api/production.py::get_production` | API の入口 |
+| `DS-IF-PRODUCTION-API-WITH-DEFAULT-BRANCH` | `src/applab/api/production.py::delete_production` | API の入口 |
+| `DS-IF-PRODUCTION-API-WITH-DEFAULT-BRANCH` | `src/applab/api/production.py::release_production` | API の入口 |
+| `DS-IF-PRODUCTION-API-WITH-DEFAULT-BRANCH` | `src/applab/api/production.py::rollback_production` | API の入口 |
+| `DS-IF-PRODUCTION-API-WITH-DEFAULT-BRANCH` | `src/applab/api/production.py::restart_production` | API の入口 |
+| `DS-IF-PRODUCTION-API-WITH-DEFAULT-BRANCH` | `src/applab/api/production.py::stop_production` | API の入口 |
+| `DS-IF-PRODUCTION-API-WITH-DEFAULT-BRANCH` | `src/applab/api/production.py::resume_production` | API の入口 |
+| `DS-IF-PRODUCTION-API-WITH-DEFAULT-BRANCH` | `src/applab/api/production.py::set_dotenv_item` | API の入口 |
+| `DS-IF-PRODUCTION-API-WITH-DEFAULT-BRANCH` | `src/applab/api/production.py::delete_dotenv_item` | API の入口 |
+| `DS-IF-PRODUCTION-API-WITH-DEFAULT-BRANCH` | `src/applab/api/production.py::set_limits` | API の入口 |
+| `DS-IF-PRODUCTION-API-WITH-DEFAULT-BRANCH` | `src/applab/api/production.py::set_startup_wait` | API の入口 |
 | `DS-IF-NAS-MOUNT-API` | `src/applab/api/nas_mounts.py::add_environment_nas_mount` | API の入口 |
 | `DS-IF-NAS-MOUNT-API` | `src/applab/api/nas_mounts.py::remove_environment_nas_mount` | API の入口 |
 | `DS-IF-NAS-MOUNT-API` | `src/applab/api/nas_mounts.py::add_production_nas_mount` | API の入口 |

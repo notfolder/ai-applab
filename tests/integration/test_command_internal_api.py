@@ -1017,9 +1017,30 @@ def test_本番環境の作成と詳細と環境の名前での指定(platform, 
     assert environment_id
 
 
-def test_本番環境の作成はメールアドレスが無ければ断る(platform, inside, env):
+def test_本番環境の作成はGitの接続先とメールアドレスが無ければ断る(platform, inside, env):
     _environment_id, headers = env
-    assert_error(inside.post("/internal/production", headers=headers), 400, "接続設定にメールアドレスを登録してください")
+    assert_error(
+        inside.post("/internal/production", headers=headers), 400, "接続設定に Git の接続先とメールアドレスを登録してください"
+    )
+
+
+def test_本番環境の作成はpush済みでなければ画面と同じ文言で断る(platform, inside, prod_env):
+    _environment_id, headers = prod_env
+    del platform.docker.git_answers["commits"]["refs/remotes/origin/main"]
+    assert_error(
+        inside.post("/internal/production", headers=headers),
+        400,
+        "リモートの既定のブランチに push されていないため、本番環境を作れません",
+    )
+    platform.docker.git_answers["commits"]["refs/remotes/origin/main"] = "a" * 40
+    create_prod(inside, headers)
+
+
+def test_本番環境の詳細はリモートの既定のブランチの名前を返す(platform, inside, prod_env):
+    _environment_id, headers = prod_env
+    create_prod(inside, headers)
+    detail = inside.get("/internal/production", headers=headers).json()
+    assert detail["default_branch"] == {"name": "main"}
 
 
 def test_本番環境のAPIのエラーは画面と同じ文言(platform, inside, prod_env):

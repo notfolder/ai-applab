@@ -25,6 +25,7 @@ from applab.services.production_dotenv import ProductionDotenvService
 from applab.services.production_provisioner import ProductionProvisioner
 from applab.services.published_apps import app_view
 from applab.services.releases import ReleaseError, ReleaseManager
+from applab.services.remote_branch import RemoteBranchChecker
 
 logger = logging.getLogger("applab.production")
 
@@ -33,9 +34,10 @@ DISABLE_WAIT_SECONDS = 5 * 60
 OPERATING_STATES = ("running", "startup_failed")
 NOT_FOUND = "本番環境はありません"
 ALREADY_EXISTS = "本番環境は既にあります"
-NO_ADDRESS = "接続設定にメールアドレスを登録してください"
+NO_GIT_AND_ADDRESS = "接続設定に Git の接続先とメールアドレスを登録してください"
 NO_APPS = "先に本番の公開アプリを登録してください"
 ENVIRONMENT_NOT_RUNNING = "環境を再開してからリリースしてください"
+ENVIRONMENT_NOT_RUNNING_FOR_CREATE = "環境を再開してから本番環境を作ってください"
 NO_PREVIOUS = "戻せる前の版がありません"
 NO_SERVICE = "そのサービスはありません"
 WRONG_NAME = "環境の名前が違います"
@@ -78,6 +80,7 @@ class ProductionService:
         probe: 公開アプリへの接続の試し。
         notifier: 通知のメールの処理。
         relay_records: 中継の記録の処理。空なら詳細の中継の記録は空。
+        remote_branches: push 済みの確かめ。
         spawn: 時間のかかる処理を裏で実行する関数。テストで差し替える。
         sleep: 待つ関数。テストで差し替える。
         clock: 経過時間を測る時計。テストで差し替える。
@@ -94,6 +97,7 @@ class ProductionService:
         probe: AppProbe,
         notifier: NotificationService,
         relay_records: Any = None,
+        remote_branches: Optional[RemoteBranchChecker] = None,
         spawn: Callable[[Callable[[], None]], None] = run_in_thread,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
@@ -107,6 +111,7 @@ class ProductionService:
         self._probe = probe
         self._notifier = notifier
         self.relay_records = relay_records
+        self._remote_branches = remote_branches
         self.spawn = spawn
         self._sleep = sleep
         self._clock = clock
@@ -159,9 +164,19 @@ class ProductionService:
             assert summary is not None
             return summary
 
+    @property
+    def remote_branches(self) -> RemoteBranchChecker:
+        """push 済みの確かめ。組み立てで渡されていなければ使えない。"""
+        if self._remote_branches is None:
+            raise RuntimeError("push 済みの確かめが組み立てで渡されていません")
+        return self._remote_branches
+
     def get_detail(self, user_id: int, environment_id: int) -> dict[str, Any]:
-        """本番環境の詳細（状態、監視、警告、版、最後の結果、公開アプリ、上限、起動を待つ時間、NAS のマウント、
-        本番の ``.env`` の項目、中継の記録）を返す。"""
+        """本番環境の詳細（状態、監視、警告、版、最後の結果、リモートの既定のブランチの名前、公開アプリ、上限、
+        起動を待つ時間、NAS のマウント、本番の ``.env`` の項目、中継の記録）を返す。
+
+        リモートの既定のブランチの名前は、組になる環境が稼働中なら作業フォルダのリポジトリの手元の記録から読む
+        （リモートには接続しない）。"""
         production_id = self.load_owned_production(user_id, environment_id)
         settings = self._settings
         with session_scope(self._sessions) as db:
@@ -170,6 +185,8 @@ class ProductionService:
                 raise not_found()
             environment = production.environment
             owner_id = environment.owner_id
+            environment_name = environment.name
+            environment_state = environment.state
             versions = {version.kind: version for version in production.versions}
             warnings = []
             if production.warning_nas:
@@ -202,6 +219,9 @@ class ProductionService:
                     "dotenv": self._dotenv.list_items(db, production_id),
                 }
             )
+        view["default_branch"] = self.remote_branches.read_default_branch_name(
+            environment_id, environment_name, environment_state
+        )
         view["relay_records"] = self.relay_records.list_records(production_id) if self.relay_records else []
         return view
 
@@ -285,13 +305,39 @@ class ProductionService:
     def create_production(self, user_id: int, environment_id: int) -> dict[str, Any]:
         """本番環境の作成を受け付ける。用意の処理は裏で進む。
 
-        持ち主のメールアドレスの確認、組になる環境が削除中でないことの確認、アドレスの区画の割り当て、
-        本番環境の行の追加（状態は作成中、実行中の操作は ``create``）を 1 つのトランザクションで行う。
+        最初の読み取りで、持ち主の確認、本番環境が無いこと、持ち主の接続設定に Git の接続先（種類、ホスト名、
+        アクセストークン）とメールアドレスがあること、組になる環境が稼働中であること、削除中でないことを確かめる。
+        続けて、トランザクションの外で、環境の中の ``git`` による push 済みの確かめ（作業フォルダの最上位、
+        ``origin``、ホスト、取り込み、既定のブランチ、既定のブランチのコミット）を行う。最後に、トランザクションで、
+        削除中でないことの確認、アドレスの区画の割り当て、本番環境の行の追加（状態は作成中、実行中の操作は
+        ``create``）を行う。
 
         Returns:
             作成中の本番環境の要約。
         """
         settings = self._settings
+        with session_scope(self._sessions) as db:
+            environment = db.get(Environment, environment_id)
+            if environment is None or environment.owner_id != user_id:
+                raise not_environment_owner()
+            if environment.production is not None:
+                raise invalid(ALREADY_EXISTS)
+            connection = db.get(ConnectionSettings, environment.owner_id)
+            if (
+                connection is None
+                or not connection.git_kind
+                or not connection.git_host
+                or not connection.git_token
+                or not connection.git_user_email
+            ):
+                raise invalid(NO_GIT_AND_ADDRESS)
+            if environment.state != "running":
+                raise invalid(ENVIRONMENT_NOT_RUNNING_FOR_CREATE)
+            if environment.busy_operation == "delete":
+                raise busy()
+            environment_name = environment.name
+            git_host, git_token = connection.git_host, connection.git_token
+        self.remote_branches.check_pushed(environment_id, environment_name, git_host, git_token, require_commit=True)
         summary: Optional[dict[str, Any]] = None
         for _attempt in range(ALLOCATION_RETRIES):
             try:
@@ -301,9 +347,6 @@ class ProductionService:
                         raise not_environment_owner()
                     if environment.production is not None:
                         raise invalid(ALREADY_EXISTS)
-                    connection = db.get(ConnectionSettings, environment.owner_id)
-                    if connection is None or not connection.git_user_email:
-                        raise invalid(NO_ADDRESS)
                     if environment.busy_operation == "delete":
                         raise busy()
                     used = set(db.scalars(select(ProductionEnvironment.subnet_index)))
@@ -346,26 +389,43 @@ class ProductionService:
     def release_production(self, user_id: int, environment_id: int, commit: Any = None) -> dict[str, Any]:
         """リリースを受け付ける。確かめに通れば、版を付け替えて裏で実行する。
 
+        受け付けの前に、組になる環境が稼働中であること、作業フォルダが Git リポジトリの最上位であること、
+        リモートの最新の取り込みと既定のブランチの取り直し、コミットの解決とリモートの既定のブランチに含まれる
+        こと、本番の公開アプリがあること、コミットの中身の ``.env.example`` と compose のファイル、本番の
+        ``.env`` の項目を順に確かめ、最初に当たったもので断る。
+
         Args:
             user_id: 呼び出した利用者の番号。
             environment_id: 組になる環境の番号。
-            commit: リリースするコミット。空なら最新。
+            commit: リリースするコミット。空ならリモートの既定のブランチの最新。
 
         Returns:
             受け付けた本番環境の要約と、コミットしていない変更があったかの印（``uncommitted``）。
         """
         production_id = self.load_owned_production(user_id, environment_id)
-        commit_text = commit if isinstance(commit, str) else ""
+        with session_scope(self._sessions) as db:
+            production = db.get(ProductionEnvironment, production_id)
+            if production is None:
+                raise not_found()
+            environment = production.environment
+            if environment.state != "running":
+                raise invalid(ENVIRONMENT_NOT_RUNNING)
+            environment_name = environment.name
+            connection = db.get(ConnectionSettings, environment.owner_id)
+            git_host = connection.git_host if connection is not None else None
+            git_token = connection.git_token if connection is not None else None
+        branch = self.remote_branches.check_pushed(
+            environment_id, environment_name, git_host, git_token, require_commit=False, field="commit"
+        )
+        full_commit = self.remote_branches.resolve_commit(environment_id, environment_name, commit, branch)
         with session_scope(self._sessions) as db:
             production = db.get(ProductionEnvironment, production_id)
             if production is None:
                 raise not_found()
             if not production.apps:
                 raise invalid(NO_APPS)
-            if production.environment.state != "running":
-                raise invalid(ENVIRONMENT_NOT_RUNNING)
             names = self._dotenv.names(db, production_id)
-        check = self._releases.check_release_source(environment_id, commit_text, names)
+        check = self._releases.check_release_source(environment_id, environment_name, full_commit, names)
         if check.missing:
             raise invalid("本番の .env に次の項目がありません: " + ", ".join(check.missing))
         with session_scope(self._sessions) as db:
@@ -382,16 +442,16 @@ class ProductionService:
             )
             db.add(ReleasedVersion(production_id=production_id, kind="current", commit=check.commit, released_at=self._now()))
         logger.info("本番環境 %d のリリースを受け付けました: %s", production_id, check.commit)
-        self.spawn(lambda: self._run_release(production_id, environment_id, check.commit))
+        self.spawn(lambda: self._run_release(production_id, environment_id, environment_name, check.commit))
         summary = self._summary(production_id)
         summary["uncommitted"] = check.uncommitted
         return summary
 
-    def _run_release(self, production_id: int, environment_id: int, commit: str) -> None:
+    def _run_release(self, production_id: int, environment_id: int, environment_name: str, commit: str) -> None:
         try:
             started = True
             try:
-                self._releases.place_release_content(environment_id, production_id, commit)
+                self._releases.place_release_content(environment_id, environment_name, production_id, commit)
                 self._dotenv.write_file(production_id)
             except (ReleaseError, OSError) as error:
                 logger.error("本番環境 %d のリリースの中身を置けませんでした: %s", production_id, error)

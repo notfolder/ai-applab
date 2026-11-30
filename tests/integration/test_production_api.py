@@ -82,7 +82,7 @@ def test_作成の断り(platform, taro, env, prod):
     assert_error(taro.post(base(other)), 409, BUSY)
     jiro = platform.api_user("jiro")
     jiro_env = jiro.post("/api/environments", json={"name": "j-env"}).json()["id"]
-    assert_error(jiro.post(base(jiro_env)), 400, "接続設定にメールアドレスを登録してください")
+    assert_error(jiro.post(base(jiro_env)), 400, "接続設定に Git の接続先とメールアドレスを登録してください")
 
 
 def test_作成と詳細(platform, taro, env, prod):
@@ -91,8 +91,9 @@ def test_作成と詳細(platform, taro, env, prod):
     assert detail["state"] == "running"
     assert detail["monitoring_state"] == "unmonitored"
     for key in ("warnings", "current", "previous", "last_result", "apps", "limits", "startup_wait_minutes",
-                "nas_mounts", "dotenv", "relay_records"):
+                "nas_mounts", "dotenv", "relay_records", "default_branch"):
         assert key in detail
+    assert detail["default_branch"] == {"name": "main"}
     listed = taro.get("/api/environments").json()[0]["production"]
     assert (listed["state"], listed["monitoring_state"]) == ("running", "unmonitored")
 
@@ -252,3 +253,65 @@ def test_持ち主の変更のエラーと成功(platform, taro, env, prod):
     assert jiro.get(base(env)).status_code == 200
     assert_error(taro.get(base(env)), 403, NOT_OWNER)
     assert ("jiro@example.test", "[applab] stock（本番）: 持ち主になりました") == platform.wait_for_mail()[-1][:2]
+
+
+# ---- push 済みの確かめ ----
+
+
+def test_本番環境の作成の確かめの順とエラー仕様(platform, taro, env):
+    answers = platform.docker.git_answers
+    platform.set_row(env, state="stopped")
+    assert_error(taro.post(base(env)), 400, "環境を再開してから本番環境を作ってください")
+    platform.set_row(env, state="running")
+    answers["repository"] = False
+    assert_error(taro.post(base(env)), 400, "作業フォルダが Git リポジトリではありません")
+    answers["repository"] = True
+    answers["origin"] = ""
+    assert_error(
+        taro.post(base(env)),
+        400,
+        "リモートのリポジトリ（origin）がありません。接続設定の Git のホストにリポジトリを作り、push してください",
+    )
+    answers["origin"] = "git@other.test:team/app.git"
+    assert_error(taro.post(base(env)), 400, "リモートのリポジトリが、接続設定の Git のホストと違います")
+    answers["origin"] = "https://GIT.test/team/app.git"
+    from conftest import ExecResult
+
+    answers["fetch"] = ExecResult(128, "fatal: unable to access\n")
+    assert_error(taro.post(base(env)), 400, "リモートのリポジトリに接続できませんでした")
+    answers["fetch"] = ExecResult(0, "")
+    answers["set_head"] = ExecResult(1, "error: Cannot determine remote HEAD\n")
+    assert_error(taro.post(base(env)), 400, "リモートの既定のブランチが分かりません。リモートのリポジトリに push してください")
+    answers["set_head"] = ExecResult(0, "")
+    del answers["commits"]["refs/remotes/origin/main"]
+    assert_error(taro.post(base(env)), 400, "リモートの既定のブランチに push されていないため、本番環境を作れません")
+    assert_error(taro.get(base(env)), 404, NO_PRODUCTION)
+    answers["commits"]["refs/remotes/origin/main"] = "a" * 40
+    assert taro.post(base(env)).status_code == 200
+
+
+def test_リリースの確かめのpush済みのエラー仕様(platform, taro, env, prod):
+    from conftest import ExecResult
+
+    answers = platform.docker.git_answers
+    assert taro.post(base(env) + "/apps", json={"name": "web-app", "port": 3000}).status_code == 200
+    answers["origin"] = "https://other.test/team/app.git"
+    assert_error(taro.post(base(env) + "/release", json={}), 400, "リモートのリポジトリが、接続設定の Git のホストと違います")
+    answers["origin"] = "https://git.test/team/app.git"
+    answers["fetch"] = ExecResult(128, "fatal: x\n")
+    assert_error(taro.post(base(env) + "/release", json={}), 400, "リモートのリポジトリに接続できませんでした")
+    answers["fetch"] = ExecResult(0, "")
+    answers["commits"]["feature-a"] = "c" * 40
+    assert_error(
+        taro.post(base(env) + "/release", json={"commit": "feature-a"}),
+        400,
+        "そのコミットはリモートの既定のブランチ（main）にありません",
+    )
+    response = taro.post(base(env) + "/release", json={"commit": ""})
+    assert response.status_code == 200, response.text
+    assert taro.get(base(env)).json()["current"]["commit"] == "a" * 40
+
+
+def test_詳細の既定のブランチの名前は環境が停止中なら分からない(platform, taro, env, prod):
+    platform.set_row(env, state="stopped")
+    assert taro.get(base(env)).json()["default_branch"] == {"name": None, "message": "環境が停止中のため分かりません"}

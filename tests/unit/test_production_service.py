@@ -5,7 +5,7 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
-from conftest import BUSY, NOT_OWNER, DockerError
+from conftest import BUSY, NOT_OWNER, DockerError, ExecResult
 
 from applab.database import session_scope
 from applab.errors import DomainError
@@ -13,8 +13,10 @@ from applab.models import ConnectionSettings, NasMount, ProductionEnvironment, P
 from applab.services import notifications as n
 from applab.services.production import ProductionService
 from applab.services.production_dotenv import ProductionDotenvService
+from applab.services.app_folder import AppFolder
 from applab.services.production_provisioner import ProductionProvisioner
 from applab.services.releases import ReleaseCheck, ReleaseError
+from applab.services.remote_branch import RemoteBranchChecker
 
 COMMIT_1 = "1" * 40
 COMMIT_2 = "2" * 40
@@ -53,14 +55,14 @@ class FakeReleases:
         self.services = ["web", "db"]
         self.current = False
 
-    def check_release_source(self, environment_id, commit, names):
-        self.calls.append(("check", environment_id, commit, set(names)))
+    def check_release_source(self, environment_id, environment_name, commit, names):
+        self.calls.append(("check", environment_id, environment_name, commit, set(names)))
         if self.check_error is not None:
             raise self.check_error
         return self.check
 
-    def place_release_content(self, environment_id, production_id, commit):
-        self.calls.append(("place", commit))
+    def place_release_content(self, environment_id, environment_name, production_id, commit):
+        self.calls.append(("place", commit, environment_name))
         if self.place_error is not None:
             raise self.place_error
         self.current = True
@@ -91,6 +93,9 @@ def ctx(platform):
         },
     )
     environment_id = platform.create_environment(owner, "stock")
+    answers = platform.docker.git_answers
+    answers["commits"].update({COMMIT_1: COMMIT_1, COMMIT_2: COMMIT_2, COMMIT_3: COMMIT_3})
+    answers["on_default_branch"].update({COMMIT_1, COMMIT_2, COMMIT_3})
     probe = FakeProbe()
     notifier = FakeNotifier()
     releases = FakeReleases()
@@ -106,6 +111,7 @@ def ctx(platform):
         ProductionDotenvService(sessions, platform.settings),
         probe,
         notifier,
+        remote_branches=RemoteBranchChecker(AppFolder(platform.settings, platform.docker)),
         spawn=platform.spawner,
         sleep=platform.clock.sleep,
         clock=platform.clock,
@@ -195,12 +201,16 @@ def test_作成の断り(ctx):
     assert error_of(lambda: ctx.service.create_production(other, ctx.environment_id)).message == NOT_OWNER
 
 
-def test_メールアドレスが無ければ作れない(ctx):
+def test_Gitの接続先とメールアドレスが無ければ作れない(ctx):
     with session_scope(ctx.sessions) as db:
-        db.get(ConnectionSettings, ctx.owner).git_user_email = None
-        db.get(ConnectionSettings, ctx.owner).git_kind = None
+        connection = db.get(ConnectionSettings, ctx.owner)
+        connection.git_kind = None
+        connection.git_host = None
+        connection.git_token = None
+        connection.git_user_name = None
+        connection.git_user_email = None
     error = error_of(lambda: ctx.service.create_production(ctx.owner, ctx.environment_id))
-    assert (error.status, error.message) == (400, "接続設定にメールアドレスを登録してください")
+    assert (error.status, error.message) == (400, "接続設定に Git の接続先とメールアドレスを登録してください")
 
 
 def test_環境を削除中なら作れない(ctx):
@@ -287,13 +297,25 @@ def test_操作の開始で監視をやめ失敗の回数を0にする(ctx, runn
 
 def test_リリースの確かめの順(ctx):
     production_id = create(ctx)
-    assert error_of(lambda: release(ctx)).message == "先に本番の公開アプリを登録してください"
-    add_app(ctx, production_id)
+    answers = ctx.platform.docker.git_answers
+    # 1 → 2 → 3 の (4)〜(7) → 4 → 5 → 6 → 7〜9 の順に、最初に当たったものだけを出す
     ctx.platform.set_row(ctx.environment_id, state="stopped")
+    answers["repository"] = False
+    answers["on_default_branch"].discard(COMMIT_1)
+    ctx.releases.check_error = DomainError("invalid", ".env.example がありません")
     assert error_of(lambda: release(ctx)).message == "環境を再開してからリリースしてください"
     ctx.platform.set_row(ctx.environment_id, state="running")
-    ctx.releases.check_error = DomainError("invalid", "作業フォルダが Git リポジトリではありません")
     assert error_of(lambda: release(ctx)).message == "作業フォルダが Git リポジトリではありません"
+    answers["repository"] = True
+    answers["fetch"] = ExecResult(128, "fatal: unable to access\n")
+    assert error_of(lambda: release(ctx)).message == "リモートのリポジトリに接続できませんでした"
+    answers["fetch"] = ExecResult(0, "")
+    assert error_of(lambda: release(ctx, "no-such")).message == "そのコミットはありません"
+    assert error_of(lambda: release(ctx)).message == "そのコミットはリモートの既定のブランチ（main）にありません"
+    answers["on_default_branch"].add(COMMIT_1)
+    assert error_of(lambda: release(ctx)).message == "先に本番の公開アプリを登録してください"
+    add_app(ctx, production_id)
+    assert error_of(lambda: release(ctx)).message == ".env.example がありません"
     ctx.releases.check_error = None
     ctx.releases.check = ReleaseCheck(commit=COMMIT_1, missing=["DB_PASSWORD", "API_KEY"])
     error = error_of(lambda: ctx.service.release_production(ctx.owner, ctx.environment_id, ""))
@@ -305,7 +327,9 @@ def test_リリースは本番の_envの名前を渡して確かめる(ctx, runn
     ctx.service.set_dotenv_item(ctx.owner, ctx.environment_id, "DB_PASSWORD", "x", True)
     release(ctx)
     check = next(call for call in ctx.releases.calls if call[0] == "check")
-    assert check[1:] == (ctx.environment_id, COMMIT_1, {"DB_PASSWORD"})
+    assert check[1:] == (ctx.environment_id, "stock", COMMIT_1, {"DB_PASSWORD"})
+    place = next(call for call in ctx.releases.calls if call[0] == "place")
+    assert place == ("place", COMMIT_1, "stock")
 
 
 def test_リリースが起動したら稼働中で監視を始め前の版は1つ(ctx, running):
@@ -652,6 +676,7 @@ def test_詳細の項目(ctx, running):
     assert detail["dotenv"] == [{"name": "DB_PASSWORD", "value": "****1234", "is_secret": True}]
     assert detail["warnings"] == ["NAS に接続できませんでした", "通知のメールを送れませんでした"]
     assert detail["relay_records"] == []
+    assert detail["default_branch"] == {"name": "main"}
 
 
 def test_持ち主でなければ詳細を見られない(ctx, running):
@@ -692,3 +717,117 @@ def test_起動時の整合で止まっているコンテナを用意し直し�
     ctx.platform.docker.failures["create_container"] = DockerError("boom")
     ctx.service.reconcile_productions_on_startup()
     assert row(ctx, running)["state"] == "startup_failed"
+
+
+# ---- push 済みの確かめ ----
+
+
+def git_args(ctx):
+    return [args for _workdir, args in ctx.platform.docker.git_args()]
+
+
+def test_作成の確かめの順(ctx):
+    answers = ctx.platform.docker.git_answers
+    answers["repository"] = False
+    ctx.platform.set_row(ctx.environment_id, state="stopped")
+    assert error_of(lambda: create(ctx)).message == "環境を再開してから本番環境を作ってください"
+    ctx.platform.set_row(ctx.environment_id, state="running", busy_operation="delete")
+    error = error_of(lambda: create(ctx))
+    assert (error.status, error.message) == (409, BUSY)
+    ctx.platform.set_row(ctx.environment_id, busy_operation=None)
+    assert error_of(lambda: create(ctx)).message == "作業フォルダが Git リポジトリではありません"
+    answers["repository"] = True
+    answers["origin"] = ""
+    assert error_of(lambda: create(ctx)).message == (
+        "リモートのリポジトリ（origin）がありません。接続設定の Git のホストにリポジトリを作り、push してください"
+    )
+    answers["origin"] = "https://other.test/team/app.git"
+    assert error_of(lambda: create(ctx)).message == "リモートのリポジトリが、接続設定の Git のホストと違います"
+    answers["origin"] = "https://git.test/team/app.git"
+    answers["fetch"] = ExecResult(128, "fatal: x\n")
+    assert error_of(lambda: create(ctx)).message == "リモートのリポジトリに接続できませんでした"
+    answers["fetch"] = ExecResult(0, "")
+    answers["default_branch"] = None
+    assert error_of(lambda: create(ctx)).message == "リモートの既定のブランチが分かりません。リモートのリポジトリに push してください"
+    answers["default_branch"] = "main"
+    del answers["commits"]["refs/remotes/origin/main"]
+    assert error_of(lambda: create(ctx)).message == "リモートの既定のブランチに push されていないため、本番環境を作れません"
+    assert ctx.service.production_id_of(ctx.environment_id) is None
+    answers["commits"]["refs/remotes/origin/main"] = "a" * 40
+    create(ctx)
+    assert ctx.service.production_id_of(ctx.environment_id) is not None
+
+
+def test_本番環境は既にありますは接続設定と環境の状態より先(ctx):
+    create(ctx)
+    ctx.platform.set_row(ctx.environment_id, state="stopped")
+    with session_scope(ctx.sessions) as db:
+        db.get(ConnectionSettings, ctx.owner).git_user_email = None
+        db.get(ConnectionSettings, ctx.owner).git_kind = None
+    assert error_of(lambda: create(ctx)).message == "本番環境は既にあります"
+
+
+def test_作成のpush済みの確かめは取り込みと既定のブランチの取り直しを行う(ctx):
+    create(ctx)
+    args = git_args(ctx)
+    assert ["fetch", "--prune", "origin"] in args
+    assert ["remote", "set-head", "origin", "--auto"] in args
+    assert ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"] in args
+    workdirs = {workdir for workdir, _args in ctx.platform.docker.git_args()}
+    assert workdirs == {"/workspace/stock"}
+
+
+def test_push済みの確かめのあいだに作られていたら本番環境は既にあります(ctx, monkeypatch):
+    original = ctx.service.remote_branches.check_pushed
+
+    def racing(*args, **kwargs):
+        result = original(*args, **kwargs)
+        with session_scope(ctx.sessions) as db:
+            db.add(
+                ProductionEnvironment(
+                    environment_id=ctx.environment_id, state="creating", subnet_index=9, memory_gb=2, cpus=1
+                )
+            )
+        return result
+
+    monkeypatch.setattr(ctx.service.remote_branches, "check_pushed", racing)
+    assert error_of(lambda: create(ctx)).message == "本番環境は既にあります"
+
+
+def test_リリースは既定のブランチの最新を空のコミットのときに使う(ctx, running):
+    ctx.releases.check = ReleaseCheck(commit="a" * 40)
+    ctx.service.release_production(ctx.owner, ctx.environment_id, "")
+    assert ["rev-parse", "--verify", "--quiet", "--end-of-options", "refs/remotes/origin/main^{commit}"] in git_args(ctx)
+    check = next(call for call in ctx.releases.calls if call[0] == "check")
+    assert check[3] == "a" * 40
+
+
+def test_リリースでは既定のブランチのコミットの有無を確かめない(ctx, running):
+    before = len(git_args(ctx))
+    release(ctx)
+    assert ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"] not in git_args(ctx)[before:]
+
+
+def test_前の版に戻すときはpush済みを確かめない(ctx, running):
+    release(ctx, COMMIT_1)
+    release(ctx, COMMIT_2)
+    ctx.platform.docker.git_answers["fetch"] = ExecResult(128, "fatal: unable to access\n")
+    before = len(git_args(ctx))
+    ctx.service.rollback_production(ctx.owner, ctx.environment_id)
+    assert git_args(ctx)[before:] == []
+    assert versions(ctx, running) == {"current": COMMIT_1}
+
+
+def test_詳細の既定のブランチの名前(ctx, running):
+    ctx.platform.docker.git_answers["default_branch"] = "release"
+    assert ctx.service.get_detail(ctx.owner, ctx.environment_id)["default_branch"] == {"name": "release"}
+    ctx.platform.docker.git_answers["default_branch"] = None
+    assert ctx.service.get_detail(ctx.owner, ctx.environment_id)["default_branch"] == {
+        "name": None,
+        "message": "分かりません",
+    }
+    ctx.platform.set_row(ctx.environment_id, state="stopped")
+    assert ctx.service.get_detail(ctx.owner, ctx.environment_id)["default_branch"] == {
+        "name": None,
+        "message": "環境が停止中のため分かりません",
+    }
