@@ -382,3 +382,8 @@
 | `DS-SC-RELAY-RECORDS-TABLE` | `src/applab/models.py::RelayRecord` | データクラス |
 | `DS-FN-MIGRATE-SCHEMA-FOR-PRODUCTION` | `src/applab/database.py::migrate_schema_for_production` | 関数 |
 | `DS-SC-SETTINGS-FILE-WITH-PRODUCTION` | `src/applab/config.py::Settings` | 設定ファイルと .env の項目（本番環境の上限、本番環境用のアドレスの範囲、メールの設定を含む） |
+| `DS-MD-GIT-REMOTE` | `src/applab/services/git_remote.py` | 作業フォルダのリポジトリのリモートの URL の検査、ホストの比べ方、アクセストークンの渡し方、clone の失敗の理由 |
+| `DS-FN-VALIDATE-REPOSITORY-URL` | `src/applab/services/git_remote.py::validate_repository_url` | 関数 |
+| `DS-FN-MATCH-GIT-HOST` | `src/applab/services/git_remote.py::match_git_host` | 関数 |
+| `DS-FN-BUILD-GIT-TOKEN-ENVIRONMENT` | `src/applab/services/git_remote.py::build_git_token_environment` | 関数 |
+| `DS-FN-DESCRIBE-CLONE-FAILURE` | `src/applab/services/git_remote.py::describe_clone_failure` | 関数 |
