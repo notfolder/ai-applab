@@ -84,7 +84,7 @@ def test_環境専用のネットワークを作りCaddyと基盤をつなぐ(pl
 def test_SMBサーバーに持ち主のユーザー名と環境の名前の共有を足す(platform, owner):
     environment_id = platform.create_environment(owner, "dev-env")
     share = platform.docker.shares["taro-dev-env"]
-    assert share["path"].endswith(f"/{environment_id}")
+    assert share["path"] == f"/workspaces/{environment_id}/app"
     assert share["valid users"] == "taro"
     assert share["write list"] == "taro"
     assert share["force user"] == "node"

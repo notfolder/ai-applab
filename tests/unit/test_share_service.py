@@ -34,7 +34,7 @@ def test_共有の名前は持ち主のユーザー名と環境の名前をつ�
 
 def test_共有の追加は作業フォルダの場所を登録し持ち主だけが読み書きできるようにする(platform, env):
     share = platform.docker.shares["taro-dev-env"]
-    assert share["path"].endswith(f"/{env}")
+    assert share["path"] == f"/workspaces/{env}/app"
     assert users_of(platform, "taro-dev-env", "valid users") == {"taro"}
     assert users_of(platform, "taro-dev-env", "write list") == {"taro"}
     assert "taro" not in users_of(platform, "taro-dev-env", "read list")
