@@ -250,3 +250,10 @@
 | `DS-CL-APP-PROBE` | `src/applab/services/app_probe.py::AppProbe` | クラス |
 | `DS-FN-PROBE-APP` | `src/applab/services/app_probe.py::AppProbe.probe` | 関数 |
 | `DS-FN-WAIT-FOR-STARTUP` | `src/applab/services/app_probe.py::AppProbe.wait_for_startup` | 関数 |
+| `DS-MD-NOTIFICATION-SERVICE` | `src/applab/services/notifications.py` | 通知のメール |
+| `DS-CL-NOTIFICATION-SERVICE` | `src/applab/services/notifications.py::NotificationService` | クラス |
+| `DS-CL-NOTIFICATION-SERVICE` | `src/applab/services/notifications.py::NotificationMessage` | 送る通知のメール 1 通を運ぶデータクラス |
+| `DS-FN-BUILD-NOTIFICATION-MESSAGE` | `src/applab/services/notifications.py::NotificationService.build_message` | 関数 |
+| `DS-FN-BUILD-NOTIFICATION-MESSAGE` | `src/applab/services/notifications.py::NotificationService.build_owner_message` | 関数（持ち主の変更の知らせ） |
+| `DS-FN-SEND-NOTIFICATION-WITH-RETRY` | `src/applab/services/notifications.py::NotificationService.send_with_retry` | 関数 |
+| `DS-IF-NOTIFICATION-EMAIL` | `src/applab/services/notifications.py::NotificationService.build_message` | 通知のメールの形式 |
