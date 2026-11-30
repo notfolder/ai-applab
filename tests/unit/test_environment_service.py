@@ -352,9 +352,9 @@ def test_作成で受け取った画面の言語を環境の用意の実行に�
     received = []
     original = platform.services.provisioner.run_provisioning
 
-    def record(environment_id, first, obsolete_volumes=(), ui_language="en"):
+    def record(environment_id, first, obsolete_volumes=(), ui_language="en", repository_url=""):
         received.append((first, ui_language))
-        original(environment_id, first, obsolete_volumes, ui_language=ui_language)
+        original(environment_id, first, obsolete_volumes, ui_language=ui_language, repository_url=repository_url)
 
     monkeypatch.setattr(platform.services.provisioner, "run_provisioning", record)
     environments = platform.services.environments
@@ -592,3 +592,103 @@ def test_一覧と詳細に本番環境の要約がある(platform, owner, runni
     summary = environments.list_environments(owner)[0]["production"]
     assert summary == {"id": production_id, "state": "running", "monitoring_state": "unmonitored", "busy": False}
     assert environments.get_detail(owner, running)["production"]["state"] == "running"
+
+
+# ---- リポジトリの URL ----
+
+
+URL_FORM = "URL の形が正しくありません"
+
+
+def creation_error(call):
+    with pytest.raises(DomainError) as caught:
+        call()
+    return caught.value
+
+
+def test_作成で受け取ったリポジトリのURLは前後の空白を取り除いて環境の用意の実行に渡す(platform, owner, monkeypatch):
+    received = []
+    original = platform.services.provisioner.run_provisioning
+
+    def record(environment_id, first, obsolete_volumes=(), ui_language="en", repository_url=""):
+        received.append(repository_url)
+        original(environment_id, first, obsolete_volumes, ui_language=ui_language, repository_url=repository_url)
+
+    monkeypatch.setattr(platform.services.provisioner, "run_provisioning", record)
+    environments = platform.services.environments
+    environments.create_environment(owner, "with-url", repository_url="  https://git.test/team/app.git ")
+    environments.create_environment(owner, "no-url")
+    environments.create_environment(owner, "blank-url", repository_url="   ")
+    assert received == ["https://git.test/team/app.git", "", ""]
+
+
+def test_リポジトリのURLは名前の形式のすぐあとに確かめる(platform, owner):
+    environments = platform.services.environments
+    error = creation_error(lambda: environments.create_environment(owner, "x", repository_url="-x"))
+    assert (error.message, error.field) == ("名前は半角の英小文字、数字、ハイフンで 3〜30 文字にしてください", "name")
+    error = creation_error(lambda: environments.create_environment(owner, "new-env", "no-such-set", repository_url="-x"))
+    assert (error.message, error.field) == (URL_FORM, "repository_url")
+
+
+def test_リポジトリのURLは重複と上限より先に確かめる(make_platform):
+    platform = make_platform(max_environments_per_user=1)
+    owner = platform.add_user("taro")
+    platform.create_environment(owner, "dev-env")
+    environments = platform.services.environments
+    error = creation_error(lambda: environments.create_environment(owner, "dev-env", repository_url="-x"))
+    assert (error.message, error.field) == (URL_FORM, "repository_url")
+    error = creation_error(lambda: environments.create_environment(owner, "other", repository_url="-x"))
+    assert error.message == URL_FORM
+
+
+def test_URLの誤りでは環境を作らない(platform, owner):
+    environments = platform.services.environments
+    before = len(platform.docker.calls)
+    for url in ("https://exa mple.com/r.git", "https://user:token@example.com/r.git", "https://e.test/" + "a" * 490):
+        creation_error(lambda url=url: environments.create_environment(owner, "bad-url", repository_url=url))
+    assert environments.list_environments(owner) == []
+    assert platform.docker.calls[before:] == []
+
+
+def test_URLの誤りの文言(platform, owner):
+    environments = platform.services.environments
+
+    def message(url):
+        return creation_error(lambda: environments.create_environment(owner, "bad-url", repository_url=url)).message
+
+    assert message("-x") == URL_FORM
+    assert message("https://exa mple.com/r.git") == URL_FORM
+    assert message("https://user:token@example.com/r.git") == (
+        "URL に利用者名やトークンを入れないでください。アクセストークンは接続設定に登録してください"
+    )
+    assert message("https://e.test/" + "a" * 490) == "URL は 500 文字までにしてください"
+
+
+def test_詳細の警告の並びとプロジェクトの登録の文言(platform, owner, running):
+    platform.set_row(running, warning_first_conversation=True, warning_nas=True, warning_docker=True, warning_project=True)
+    detail = platform.services.environments.get_detail(owner, running)
+    assert detail["warnings"] == [
+        "最初の会話を開始できませんでした",
+        "NAS に接続できませんでした",
+        "Docker を起動できませんでした",
+        "claudecodeui にプロジェクトを登録できませんでした。環境の画面で /workspace/dev-env を開いてください",
+    ]
+
+
+def test_cloneの失敗の理由は一覧と詳細のエラーの理由に出る(platform, owner):
+    platform.docker.exec_hook = (
+        lambda _c, command: platform_result(128, "fatal: repository 'x' not found\n") if "clone" in command else None
+    )
+    environment_id = platform.services.environments.create_environment(
+        owner, "appx", repository_url="https://git.test/none.git"
+    )["id"]
+    expected = "リポジトリを clone できませんでした: リポジトリが見つかりません。URL と読む権限を確かめてください"
+    listed = platform.services.environments.list_environments(owner)
+    assert (listed[0]["state"], listed[0]["error_message"]) == ("error", expected)
+    assert platform.services.environments.get_detail(owner, environment_id)["error_message"] == expected
+
+
+def platform_result(code, output):
+    from conftest import ExecResult
+
+    return ExecResult(code, output)

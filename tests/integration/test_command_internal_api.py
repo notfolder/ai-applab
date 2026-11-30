@@ -1190,3 +1190,41 @@ def test_持ち主の変更の上限と実行中の断りと成功(platform, ins
     assert result.json()["owner"] == "jiro"
     assert platform.wait_for_mail()[-1][0] == "jiro@example.test"
     assert platform.mail.sent[-1][1].endswith("持ち主になりました")
+
+
+# ---- 環境の作成のリポジトリの URL ----
+
+
+@pytest.mark.parametrize(
+    ("url", "message"),
+    [
+        ("-x", "URL の形が正しくありません"),
+        ("https://exa mple.com/r.git", "URL の形が正しくありません"),
+        (
+            "https://user:token@example.com/r.git",
+            "URL に利用者名やトークンを入れないでください。アクセストークンは接続設定に登録してください",
+        ),
+        ("https://example.com/" + "a" * 481, "URL は 500 文字までにしてください"),
+    ],
+)
+def test_コマンドの環境の作成はリポジトリのURLの誤りを画面と同じ文言で断る(platform, taro, inside, env, url, message):
+    _environment_id, headers = env
+    response = inside.post("/internal/environments", json={"name": "appy", "repository_url": url}, headers=headers)
+    assert_error(response, 400, message, "repository_url")
+    assert [row["name"] for row in taro.get("/api/environments").json()] == ["dev-env"]
+
+
+def test_コマンドの環境の作成はリポジトリのURLを受け取ってcloneする(platform, taro, inside, env):
+    _environment_id, headers = env
+    url = "https://git.test/team/app.git"
+    response = inside.post("/internal/environments", json={"name": "appy", "repository_url": url}, headers=headers)
+    assert response.status_code == 200, response.text
+    clones = [args for _w, args in platform.docker.git_args() if args[:1] == ["clone"]]
+    assert clones == [["clone", "--", url, "/workspace/appy"]]
+    assert {row["name"]: row["state"] for row in taro.get("/api/environments").json()}["appy"] == "running"
+
+
+def test_コマンドの環境の作成で名前の誤りはURLの誤りより先(platform, inside, env):
+    _environment_id, headers = env
+    response = inside.post("/internal/environments", json={"name": "Bad", "repository_url": "-x"}, headers=headers)
+    assert_error(response, 400, "名前は半角の英小文字、数字、ハイフンで 3〜30 文字にしてください", "name")

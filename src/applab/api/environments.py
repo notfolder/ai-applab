@@ -47,12 +47,16 @@ def create_environment(
     user: dict[str, Any] = Depends(get_current_user),
     services: SimpleNamespace = Depends(get_services),
 ) -> dict[str, Any]:
-    """環境の作成を受け付ける。環境の画面の言語は、ブラウザが希望する言語（``Accept-Language``）から決める。"""
+    """環境の作成を受け付ける。環境の画面の言語は、ブラウザが希望する言語（``Accept-Language``）から決める。
+
+    本文の ``repository_url``（空でもよい）があれば、作業フォルダへ clone するリポジトリの URL として渡す。
+    """
     result: dict[str, Any] = services.environments.create_environment(
         user["id"],
         payload.get("name"),
         payload.get("set_name"),
         ui_language=choose_ui_language(request.headers.get("accept-language")),
+        repository_url=payload.get("repository_url"),
     )
     return result
 

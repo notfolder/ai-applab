@@ -570,3 +570,94 @@ def test_削除するとその環境の公開アプリのURLも無くなる(plat
     second = created_id(taro, "second-env")
     again = taro.post(f"/api/environments/{second}/apps", json={"name": "web-app", "port": 3000}).json()
     assert again["public_port"] == app["public_port"]
+
+
+# ---- リポジトリの URL ----
+
+
+URL_ERRORS = [
+    ("-x", "URL の形が正しくありません"),
+    ("https://exa mple.com/r.git", "URL の形が正しくありません"),
+    (
+        "https://user:token@example.com/r.git",
+        "URL に利用者名やトークンを入れないでください。アクセストークンは接続設定に登録してください",
+    ),
+    ("https://example.com/" + "a" * 481, "URL は 500 文字までにしてください"),
+]
+
+
+@pytest.mark.parametrize(("url", "message"), URL_ERRORS)
+def test_リポジトリのURLの誤りは入力欄repository_urlの400で環境を作らない(platform, taro, url, message):
+    response = taro.post("/api/environments", json={"name": "appx", "repository_url": url})
+    assert_error(response, 400, message, "repository_url")
+    assert taro.get("/api/environments").json() == []
+
+
+def test_名前の形式の誤りはURLの誤りより先(platform, taro):
+    response = taro.post("/api/environments", json={"name": "X", "repository_url": "-x"})
+    assert_error(response, 400, "名前は半角の英小文字、数字、ハイフンで 3〜30 文字にしてください", "name")
+
+
+def test_URLの誤りは重複より先(platform, taro):
+    created_id(taro)
+    response = taro.post("/api/environments", json={"name": "dev-env", "repository_url": "-x"})
+    assert_error(response, 400, "URL の形が正しくありません", "repository_url")
+
+
+def test_リポジトリのURLを付けて作るとcloneして稼働中になる(platform, taro):
+    response = taro.post(
+        "/api/environments", json={"name": "appx", "repository_url": "https://git.test/team/app.git"}
+    )
+    assert response.status_code == 200, response.text
+    environment_id = response.json()["id"]
+    clones = [args for workdir, args in platform.docker.git_args() if args[:1] == ["clone"]]
+    assert clones == [["clone", "--", "https://git.test/team/app.git", "/workspace/appx"]]
+    assert taro.get(f"/api/environments/{environment_id}").json()["state"] == "running"
+
+
+def test_空のリポジトリのURLではcloneしない(platform, taro):
+    response = taro.post("/api/environments", json={"name": "appz", "repository_url": ""})
+    assert response.status_code == 200, response.text
+    assert [args for _w, args in platform.docker.git_args() if args[:1] == ["clone"]] == []
+
+
+def test_cloneに失敗したら一覧と詳細にエラーの理由を出す(platform, taro):
+    from conftest import ExecResult
+
+    platform.docker.exec_hook = (
+        lambda _c, command: ExecResult(128, "fatal: Authentication failed for 'x'\n") if "clone" in command else None
+    )
+    environment_id = taro.post(
+        "/api/environments", json={"name": "appx", "repository_url": "https://git.test/private.git"}
+    ).json()["id"]
+    expected = (
+        "リポジトリを clone できませんでした: 認証に失敗しました。接続設定のアクセストークンと、リポジトリを読む権限を確かめてください"
+    )
+    listed = taro.get("/api/environments").json()[0]
+    assert (listed["state"], listed["error_message"]) == ("error", expected)
+    assert taro.get(f"/api/environments/{environment_id}").json()["error_message"] == expected
+    assert delete(taro, environment_id, "appx").status_code == 200
+
+
+def test_詳細の警告にプロジェクトの登録を最後に足す(platform, taro):
+    from conftest import ClaudecodeuiError
+
+    platform.ui.errors["create_project"] = ClaudecodeuiError("claudecodeui がエラーを返しました（409）")
+    platform.docker.docker_status = "failed"
+    environment_id = created_id(taro, "appx")
+    detail = taro.get(f"/api/environments/{environment_id}").json()
+    assert detail["state"] == "running"
+    assert detail["warnings"] == [
+        "Docker を起動できませんでした",
+        "claudecodeui にプロジェクトを登録できませんでした。環境の画面で /workspace/appx を開いてください",
+    ]
+
+
+def test_削除の前の確認は作業フォルダとworktreeのフォルダを調べる(platform, taro):
+    environment_id = created_id(taro, "appx")
+    platform.docker.unsaved_output = "unsaved"
+    response = taro.get(f"/api/environments/{environment_id}/unsaved-changes")
+    assert response.status_code == 200, response.text
+    assert platform.docker.execs[-1].command == [
+        "applab-check-unsaved", "/workspace/appx", "/workspace/appx-worktrees",
+    ]

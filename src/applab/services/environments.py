@@ -15,6 +15,8 @@ from applab.config import Settings
 from applab.database import session_scope
 from applab.errors import DomainError, busy, invalid, not_environment_owner
 from applab.models import ConnectionSettings, Environment, ProductionEnvironment, SharePermission, User
+from applab.services.app_folder import AppFolder
+from applab.services.git_remote import validate_repository_url
 from applab.services.provisioner import EnvironmentProvisioner
 from applab.services.published_apps import app_view
 from applab.services.shares import ShareService
@@ -33,6 +35,7 @@ START_FAILED = "環境を起動できませんでした"
 WARNING_FIRST_CONVERSATION = "最初の会話を開始できませんでした"
 WARNING_NAS = "NAS に接続できませんでした"
 WARNING_DOCKER = "Docker を起動できませんでした"
+WARNING_PROJECT = "claudecodeui にプロジェクトを登録できませんでした。環境の画面で {path} を開いてください"
 
 
 def run_in_thread(job: Callable[[], None]) -> None:
@@ -174,24 +177,32 @@ class EnvironmentService:
         return max(0, self._settings.max_environments_per_user - int(count or 0))
 
     def create_environment(
-        self, user_id: int, name: Any, set_name: Any = None, ui_language: str = DEFAULT_UI_LANGUAGE
+        self,
+        user_id: int,
+        name: Any,
+        set_name: Any = None,
+        ui_language: str = DEFAULT_UI_LANGUAGE,
+        repository_url: Any = None,
     ) -> dict[str, Any]:
-        """環境の作成を受け付ける。用意の処理は裏で進む。
+        """環境の作成を受け付ける。用意の処理（リポジトリの clone を含む）は裏で進む。
 
-        数の上限、名前の重複、画面用のポートとアドレスの区画の割り当て、環境と持ち主の共有の権限の行の
-        追加を 1 つのトランザクションで行う。ポートか区画が同時の作成と重なったら、割り当てからやり直す。
-        環境の画面の言語は、環境の用意の実行に渡す（DB には持たない）。
+        名前の形式を確かめたすぐあとに、リポジトリの URL を検査する（DB は読まない）。続けて、数の上限、
+        名前の重複、画面用のポートとアドレスの区画の割り当て、環境と持ち主の共有の権限の行の追加を 1 つの
+        トランザクションで行う。ポートか区画が同時の作成と重なったら、割り当てからやり直す。
+        環境の画面の言語とリポジトリの URL は、環境の用意の実行に渡す（DB には持たない）。
 
         Args:
             user_id: 作る利用者の番号。
             name: 環境の名前。
             set_name: セットの名前。選ばなければ空。
             ui_language: 環境の画面（claudecodeui）の言語。省けば ``en``。
+            repository_url: 作業フォルダへ clone するリポジトリの URL。空なら clone しない。
 
         Returns:
             作成中の環境。
         """
         self.validate_name(name)
+        repository = validate_repository_url(repository_url)
         set_name = set_name.strip() if isinstance(set_name, str) and set_name.strip() else None
         if set_name is not None and self._settings.find_skill_set(set_name) is None:
             raise invalid("そのセットはありません", "set_name")
@@ -241,7 +252,9 @@ class EnvironmentService:
             raise busy()
         environment_id = int(view["id"])
         logger.info("環境 %d の作成を受け付けました", environment_id)
-        self.spawn(lambda: self._provision(environment_id, first=True, ui_language=ui_language))
+        self.spawn(
+            lambda: self._provision(environment_id, first=True, ui_language=ui_language, repository_url=repository)
+        )
         return view
 
     def _provision(
@@ -250,9 +263,12 @@ class EnvironmentService:
         first: bool,
         obsolete_volumes: Sequence[str] = (),
         ui_language: str = DEFAULT_UI_LANGUAGE,
+        repository_url: str = "",
     ) -> None:
         try:
-            self._provisioner.run_provisioning(environment_id, first, obsolete_volumes, ui_language=ui_language)
+            self._provisioner.run_provisioning(
+                environment_id, first, obsolete_volumes, ui_language=ui_language, repository_url=repository_url
+            )
         finally:
             self.end_operation(environment_id)
 
@@ -275,7 +291,10 @@ class EnvironmentService:
             return [self._view(row) for row in db.scalars(select(Environment).order_by(Environment.id))]
 
     def get_detail(self, user_id: int, environment_id: int) -> dict[str, Any]:
-        """環境の詳細（警告、公開アプリと開ける人、SMB 共有の接続先と権限、NAS のマウント）を返す。"""
+        """環境の詳細（警告、公開アプリと開ける人、SMB 共有の接続先と権限、NAS のマウント）を返す。
+
+        警告は、最初の会話、NAS の接続、入れ子の Docker、claudecodeui へのプロジェクトの登録の順に並べる。
+        """
         self.load_owned_environment(user_id, environment_id)
         settings = self._settings
         with session_scope(self._sessions) as db:
@@ -290,6 +309,8 @@ class EnvironmentService:
                 warnings.append(WARNING_NAS)
             if environment.warning_docker:
                 warnings.append(WARNING_DOCKER)
+            if environment.warning_project:
+                warnings.append(WARNING_PROJECT.format(path=AppFolder.app_dir(environment.name)))
             share_name = ShareService.share_name(environment.owner.username, environment.name)
             view.update(
                 {
