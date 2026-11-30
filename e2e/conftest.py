@@ -297,19 +297,16 @@ def environment_container(environment_id: int) -> Any:
     return client.containers.get(f"{STACK}-env-{environment_id}")
 
 
-_APP_DIRS: dict[int, str] = {}
-
-
 def app_dir(environment_id: int) -> str:
-    """環境の作業フォルダ（``/workspace/<環境の名前>``）を、環境のコンテナの環境変数 ``APPLAB_APP_DIR`` から読む。"""
-    if environment_id not in _APP_DIRS:
-        container = environment_container(environment_id)
-        container.reload()
-        pairs = (item.split("=", 1) for item in container.attrs["Config"]["Env"] if "=" in item)
-        value = dict(pairs).get("APPLAB_APP_DIR", "")
-        assert value.startswith("/workspace/"), value
-        _APP_DIRS[environment_id] = value
-    return _APP_DIRS[environment_id]
+    """環境の作業フォルダ（``/workspace/<環境の名前>``）を、環境のコンテナの環境変数 ``APPLAB_APP_DIR`` から読む。
+
+    環境の番号は、削除したあとの新しい環境で使い回されることがあるので、覚えておかずに毎回コンテナから読む。
+    """
+    container = environment_container(environment_id)
+    pairs = (item.split("=", 1) for item in container.attrs["Config"]["Env"] if "=" in item)
+    value = dict(pairs).get("APPLAB_APP_DIR", "")
+    assert value.startswith("/workspace/"), value
+    return value
 
 
 def app_path(environment_id: int, relative: str = "") -> str:
