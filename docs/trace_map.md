@@ -396,3 +396,9 @@
 | `DS-FN-RUN-GIT-IN-APP-FOLDER` | `src/applab/services/app_folder.py::AppFolder.run_git` | 関数 |
 | `DS-FN-REQUIRE-APP-FOLDER-REPOSITORY` | `src/applab/services/app_folder.py::AppFolder.require_repository` | 関数 |
 | `DS-SC-ENVIRONMENT-STORAGE-WITH-APP-FOLDER` | `src/applab/services/app_folder.py::AppFolder.host_app_dir` | 環境のデータの置き場所（作業フォルダの保存領域の `環境の番号/app` と `環境の番号/worktrees`） |
+| `DS-MD-REMOTE-BRANCH-CHECKER` | `src/applab/services/remote_branch.py` | リモートの既定のブランチへの push 済みの確かめ |
+| `DS-CL-REMOTE-BRANCH-CHECKER` | `src/applab/services/remote_branch.py::RemoteBranchChecker` | クラス |
+| `DS-FN-CHECK-PUSHED-TO-DEFAULT-BRANCH` | `src/applab/services/remote_branch.py::RemoteBranchChecker.check_pushed` | 関数 |
+| `DS-FN-FETCH-REMOTE-DEFAULT-BRANCH` | `src/applab/services/remote_branch.py::RemoteBranchChecker.fetch_remote_default_branch` | 関数 |
+| `DS-FN-RESOLVE-COMMIT-ON-DEFAULT-BRANCH` | `src/applab/services/remote_branch.py::RemoteBranchChecker.resolve_commit` | 関数 |
+| `DS-FN-READ-DEFAULT-BRANCH-NAME` | `src/applab/services/remote_branch.py::RemoteBranchChecker.read_default_branch_name` | 関数 |
