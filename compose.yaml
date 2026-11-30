@@ -11,14 +11,14 @@ services:
       PUBLIC_HOST: ${PUBLIC_HOST:?PUBLIC_HOST（基盤のホスト名）を .env に書く}
       PUBLIC_PORT: ${PUBLIC_PORT:-8080}
       APP_PORT_START: ${APP_PORT_START:-20000}
-      APP_PORT_END: ${APP_PORT_END:-20099}
+      APP_PORT_END: ${APP_PORT_END:-20999}
       ENV_PORT_START: ${ENV_PORT_START:-21000}
       ENV_PORT_END: ${ENV_PORT_END:-21299}
       # 基盤は環境ごとの専用ネットワークにも参加するので、基盤用のネットワークにしか無い名前で呼ぶ
       APPLAB_UPSTREAM: applab-core:8000
     ports:
       - "${BIND_ADDRESS:-0.0.0.0}:${PUBLIC_PORT:-8080}:${PUBLIC_PORT:-8080}"
-      - "${BIND_ADDRESS:-0.0.0.0}:${APP_PORT_START:-20000}-${APP_PORT_END:-20099}:${APP_PORT_START:-20000}-${APP_PORT_END:-20099}"
+      - "${BIND_ADDRESS:-0.0.0.0}:${APP_PORT_START:-20000}-${APP_PORT_END:-20999}:${APP_PORT_START:-20000}-${APP_PORT_END:-20999}"
       - "${BIND_ADDRESS:-0.0.0.0}:${ENV_PORT_START:-21000}-${ENV_PORT_END:-21299}:${ENV_PORT_START:-21000}-${ENV_PORT_END:-21299}"
     volumes:
       # 証明書と秘密鍵を設定すると HTTPS で待ち受ける。設定しなければ空のファイルが入り、HTTP で待ち受ける
@@ -38,7 +38,7 @@ services:
       PUBLIC_HOST: ${PUBLIC_HOST}
       PUBLIC_PORT: ${PUBLIC_PORT:-8080}
       APP_PORT_START: ${APP_PORT_START:-20000}
-      APP_PORT_END: ${APP_PORT_END:-20099}
+      APP_PORT_END: ${APP_PORT_END:-20999}
       ENV_PORT_START: ${ENV_PORT_START:-21000}
       ENV_PORT_END: ${ENV_PORT_END:-21299}
       SMB_PORT: ${SMB_PORT:-445}
@@ -55,6 +55,17 @@ services:
       ENVIRONMENT_IMAGE: ${COMPOSE_PROJECT_NAME}-environment:latest
       WORKSPACES_VOLUME: ${COMPOSE_PROJECT_NAME}-workspaces
       ENV_STATE_VOLUME: ${COMPOSE_PROJECT_NAME}-env-state
+      PRODUCTION_IMAGE: ${COMPOSE_PROJECT_NAME}-production:latest
+      PROD_STATE_VOLUME: ${COMPOSE_PROJECT_NAME}-prod-state
+      PROD_SUBNET_BASE: ${PROD_SUBNET_BASE:-10.211.0.0/16}
+      # 通知のメールを送る社内のメール中継サーバー。基盤のコンテナにだけ渡し、環境と本番環境には渡さない
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      SMTP_CA_FILE: ${SMTP_CA_FILE:+/run/applab/smtp-ca.pem}
+      SMTP_TLS_VERIFY: ${SMTP_TLS_VERIFY:-true}
     networks:
       default:
         aliases:
@@ -67,13 +78,18 @@ services:
       - applab-data:/data
       - applab-workspaces:/volumes/workspaces
       - applab-env-state:/volumes/env-state
+      - applab-prod-state:/volumes/prod-state
       - ${CONFIG_DIR:-./config}:/config:ro
+      # STARTTLS の証明書を確かめる発行元のファイル。設定しなければ空のファイルが入る（使わない）
+      - ${SMTP_CA_FILE:-./caddy/empty}:/run/applab/smtp-ca.pem:ro
       # サーバーの Docker のソケットは、基盤のコンテナにだけ渡す
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       samba:
         condition: service_started
       environment-image:
+        condition: service_completed_successfully
+      production-image:
         condition: service_completed_successfully
 
   samba:
@@ -90,6 +106,14 @@ services:
   environment-image:
     build: ./environment
     image: ${COMPOSE_PROJECT_NAME}-environment:latest
+    restart: "no"
+    entrypoint: ["true"]
+    network_mode: none
+
+  # 本番環境のイメージを作るためだけのサービス。起動するとすぐ終わる
+  production-image:
+    build: ./production
+    image: ${COMPOSE_PROJECT_NAME}-production:latest
     restart: "no"
     entrypoint: ["true"]
     network_mode: none
@@ -117,7 +141,7 @@ services:
       E2E_PUBLIC_HOST: ${PUBLIC_HOST}
       E2E_PUBLIC_PORT: ${PUBLIC_PORT:-8080}
       E2E_APP_PORT_START: ${APP_PORT_START:-20000}
-      E2E_APP_PORT_END: ${APP_PORT_END:-20099}
+      E2E_APP_PORT_END: ${APP_PORT_END:-20999}
       E2E_ENV_PORT_START: ${ENV_PORT_START:-21000}
       E2E_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME}
       E2E_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD}
@@ -127,6 +151,7 @@ services:
       E2E_AI_KEY: ${E2E_AI_KEY:-}
       E2E_AI_MODEL: ${E2E_AI_MODEL:-}
       E2E_NAS_ENABLED: ${NAS_HOST:+true}
+      E2E_MAILPIT_URL: http://mailpit:8025
     volumes:
       - ./e2e:/work/e2e
       - ./external:/work/external:ro
@@ -140,6 +165,9 @@ services:
         condition: service_started
         required: false
       mock-git:
+        condition: service_started
+        required: false
+      mailpit:
         condition: service_started
         required: false
 
@@ -156,6 +184,15 @@ services:
     build: ./external/skill-set-repository/mock
     container_name: ${COMPOSE_PROJECT_NAME}-mock-git
 
+  # テスト用のメールサーバー（mock と real のどちらのモードでも使う）。届いたメールを API で読む
+  mailpit:
+    profiles: ["mock", "real"]
+    image: axllent/mailpit:v1.34.0
+    container_name: ${COMPOSE_PROJECT_NAME}-mailpit
+    env_file:
+      - path: ./external/mail/mock/mailpit.env
+        required: false
+
 volumes:
   applab-data:
     name: ${COMPOSE_PROJECT_NAME}-data
@@ -165,3 +202,5 @@ volumes:
     name: ${COMPOSE_PROJECT_NAME}-env-state
   applab-samba-state:
     name: ${COMPOSE_PROJECT_NAME}-samba-state
+  applab-prod-state:
+    name: ${COMPOSE_PROJECT_NAME}-prod-state
