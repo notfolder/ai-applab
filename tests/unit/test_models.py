@@ -420,8 +420,8 @@ def test_中継の記録の操作の種類とコマンドの長さ(sessions, pro
     add(sessions, RelayRecord(production_id=prod, recorded_at=now, operation="exec", command="ls", refused=False))
     with pytest.raises(IntegrityError):
         add(sessions, RelayRecord(production_id=prod, recorded_at=now, operation="", refused=False))
-    with pytest.raises(IntegrityError):
-        add(sessions, RelayRecord(production_id=prod, recorded_at=now, operation="exec", command="", refused=False))
+    # exec の作成の本文に Cmd が無ければ、空の文字列で記録する
+    add(sessions, RelayRecord(production_id=prod, recorded_at=now, operation="exec", command="", refused=False))
     with pytest.raises(IntegrityError):
         add(sessions, RelayRecord(production_id=prod, recorded_at=now, operation="exec", command="c" * 4001, refused=False))
 

@@ -198,7 +198,7 @@ class RelayRecord(Base):
     __table_args__ = (
         Index("ix_relay_records_production_recorded", "production_id", "recorded_at"),
         CheckConstraint("length(operation) between 1 and 100"),
-        CheckConstraint("command is null or length(command) between 1 and 4000"),
+        CheckConstraint("command is null or length(command) <= 4000"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

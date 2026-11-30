@@ -295,3 +295,16 @@
 | `DS-FN-BEGIN-PRODUCTION-OPERATION` | `src/applab/services/production.py::ProductionService.begin_production_operation` | 関数 |
 | `DS-FN-FINISH-WITH-STARTUP-CHECK` | `src/applab/services/production.py::ProductionService.finish_with_startup_check` | 関数 |
 | `DS-FN-RECONCILE-PRODUCTIONS-ON-STARTUP` | `src/applab/services/production.py::ProductionService.reconcile_productions_on_startup` | 関数 |
+| `DS-MD-RELAY-RECORD-STORE` | `src/applab/services/relay_records.py` | 中継の記録 |
+| `DS-CL-RELAY-RECORD-STORE` | `src/applab/services/relay_records.py::RelayRecordStore` | クラス |
+| `DS-FN-RECORD-RELAY-OPERATION` | `src/applab/services/relay_records.py::RelayRecordStore.record` | 関数 |
+| `DS-FN-PURGE-OLD-RELAY-RECORDS` | `src/applab/services/relay_records.py::RelayRecordStore.purge_old` | 関数 |
+| `DS-MD-RELAY-SERVER` | `src/applab/services/relay.py` | 本番の調査の中継 |
+| `DS-CL-RELAY-POLICY` | `src/applab/services/relay.py::RelayPolicy` | クラス |
+| `DS-CL-RELAY-POLICY` | `src/applab/services/relay.py::RelayDecision` | 判定の結果を運ぶデータクラス |
+| `DS-CL-RELAY-SERVER` | `src/applab/services/relay.py::RelayServer` | クラス |
+| `DS-FN-CLASSIFY-RELAY-REQUEST` | `src/applab/services/relay.py::RelayPolicy.classify_request` | 関数 |
+| `DS-FN-EXTRACT-EXEC-COMMAND` | `src/applab/services/relay.py::RelayPolicy.extract_exec_command` | 関数 |
+| `DS-FN-HANDLE-RELAY-CONNECTION` | `src/applab/services/relay.py::RelayServer.handle_connection` | 関数 |
+| `DS-SC-RELAY-ALLOWED-OPERATIONS` | `src/applab/services/relay.py::RelayPolicy.classify_request` | 中継で許す操作の表（モジュールの ALLOWED_OPERATIONS） |
+| `DS-IF-PRODUCTION-DOCKER-RELAY` | `src/applab/services/relay.py::RelayServer.handle_connection` | 中継のインターフェース（環境の中の docker --context prod） |
