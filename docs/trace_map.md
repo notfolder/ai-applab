@@ -362,3 +362,17 @@
 | `DS-SC-DOTENV-SECRETS-WITH-PRODUCTION` | `environment/tools/applab_secrets.py::production_secret_name` | 本番の秘密の変数の名前 APPLAB_PROD_<項目の名前> |
 | `DS-MD-PRODUCTION-DETAIL-VIEW` | `frontend/src/views/ProductionDetailView.vue` | 本番環境の詳細画面 |
 | `DS-IF-PRODUCTION-DETAIL-SCREEN` | `frontend/src/views/ProductionDetailView.vue::ProductionDetailView` | 画面 |
+| `DS-TS-PRODUCTION-CREATION-E2E` | `e2e/test_production.py::test_production_creation` | E2E テスト |
+| `DS-TS-RELEASE-E2E` | `e2e/test_production.py::test_release` | E2E テスト |
+| `DS-TS-AUTO-ROLLBACK-E2E` | `e2e/test_production.py::test_auto_rollback` | E2E テスト |
+| `DS-TS-PRODUCTION-OPERATIONS-E2E` | `e2e/test_production.py::test_production_operations` | E2E テスト |
+| `DS-TS-PRODUCTION-DOTENV-AND-LIMITS-E2E` | `e2e/test_production.py::test_production_dotenv_and_limits` | E2E テスト |
+| `DS-TS-PRODUCTION-RELAY-E2E` | `e2e/test_production_relay.py::test_production_relay` | E2E テスト |
+| `DS-TS-MONITORING-AND-EMAIL-E2E` | `e2e/test_monitoring_and_email.py::test_monitoring_and_email` | E2E テスト |
+| `DS-TS-PRODUCTION-SCREEN-E2E` | `e2e/test_production.py::test_production_screen` | E2E テスト |
+| `DS-TS-PRODUCTION-SCREEN-E2E` | `e2e/test_production.py::test_production_screen_nas_mount` | E2E テスト（NAS のマウントの手順。real モードだけ） |
+| `DS-TS-NAS-MOUNT-FROM-SCREEN-E2E` | `e2e/test_nas_mount_from_screen.py::test_nas_mount_from_screen` | E2E テスト（real モードだけ） |
+| `DS-TS-PRODUCTION-DELETE-RULES-E2E` | `e2e/test_production.py::test_production_delete_rules` | E2E テスト |
+| `DS-TS-OWNER-TRANSFER-E2E` | `e2e/test_owner_transfer.py::test_owner_transfer` | E2E テスト |
+| `DS-TS-COMMON-SKILLS-GUIDE-PRODUCTION-E2E` | `e2e/test_production.py::test_common_skills_guide_production` | E2E テスト |
+| `DS-TS-MOCK-MAIL-SERVER` | `e2e/test_production.py::test_auto_rollback` | テスト用のメールサーバー（Mailpit）に届いたメールを API で確かめるテスト |
