@@ -2,7 +2,7 @@
 
 ## claudecodeui 社内展開の基盤
 
-概要: .history/2026-11-30-0733-AIに基盤の設定を頼めるようにする/summary.md
+概要: .history/2026-11-30-2159-本番環境の要件から実装まで/summary.md
 
 - [ ] 画面から始めた会話で、利用者設定の `auto` が既定として効くかを画面操作で確かめる（追加 2026-11-28、重要 高）
 - [ ] 本番の Linux サーバーが決まったら、特権ありの入れ子の Docker が動くかを確かめる（追加 2026-11-28、重要 低）
@@ -17,7 +17,6 @@
 - [ ] 画面から isdd のセットを選んで環境を作り、AI が「何から始めるか」と「Git リポジトリ」を質問してくるか、`~/.claude/skills` に isdd の 5 つのスキルがあるかを確かめる。セットはこの Mac の中の Git サーバーの `isdd-set.git` にあり、`sets/isdd/publish.sh` で作る（追加 2026-11-29、重要 高）
 - [ ] 本番環境の変更（GitHub issue #3）のプルリクエストをレビューしてマージする。実装と実装後レビューは 2026-11-30 に済み、正本へ反映した（追加 2026-11-30、重要 高）
 - [ ] 本番の Linux サーバーができたら、手で確かめる 6 件を確かめる。5 人が同時に使えること、HTTPS、社内ネットワーク側のアドレスだけで公開していること、Linux で E2E の mock モードが全件通ること、社内のメールサーバーにテストのメールが届くこと（`docker compose exec applab python -m applab.cli send-test-mail <宛先>`）、バックアップの対象に本番環境の保存領域を入れたこと（追加 2026-11-30、重要 高）
-- [ ] E2E の real モードで落ちる `test_environment_creation_with_set` を直す。この Mac の中の Git サーバーのテスト用のセット（`applab-test-set.git`）が CLAUDE.md を `workspace/` に置いていて、`claude/` に無い（2026-11-29 に基盤はセットの `workspace/` を読まないことにした）。テスト用のセットを直すか、テストの前提を直す（追加 2026-11-30、重要 中）
 - [ ] E2E の real モードの全件で `test_nested_docker_compose_app` が 1 回落ちた（メモリ超過の終了コードが 137 でなく 125）。単独では通った。続けて起きるかを見る（追加 2026-11-30、重要 低）
 - [ ] 開発用の基盤を作り直す前に写した DB（基盤のコンテナの `/data/applab-backup-20261130.db`）が要らなくなったら消す（追加 2026-11-30、重要 低）
 - [ ] 不要になったら、Ollama（`brew uninstall ollama`、モデルは `/Volumes/SSD/ollama`）と、この Mac の中の Git サーバー（コンテナ `applab-set-repo` と同名のボリューム）を片付ける。Git サーバーを片付けると isdd のセット（`isdd-set.git`）も消えるので、先にセットを別の Git リポジトリへ移し、`config/settings.yaml` の URL を変える。使っていないモデル `qwen3:4b` は `ollama rm qwen3:4b` で消せる（追加 2026-11-29、重要 低）
