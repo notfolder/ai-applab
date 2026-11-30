@@ -80,7 +80,7 @@ def test_セットを選んで作成するとセットを配置して稼働中�
     assert platform.row(environment_id)["set_version"] == COMMIT_A
     home = os.path.join(platform.settings.env_state_dir, str(environment_id), "home")
     assert os.path.isfile(os.path.join(home, ".claude", "skills", "demo", "SKILL.md"))
-    assert os.listdir(os.path.join(platform.settings.workspaces_dir, str(environment_id))) == []
+    assert os.listdir(os.path.join(platform.settings.workspaces_dir, str(environment_id), "app")) == []
 
 
 def written_language(platform):

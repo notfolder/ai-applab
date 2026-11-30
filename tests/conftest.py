@@ -33,6 +33,7 @@ SET_URL = "https://git.test/sets/base.git"
 BASE_URL = "http://applab.test:8080"
 COMMIT_A = "a" * 40
 COMMIT_B = "b" * 40
+ORIGIN_URL = "https://git.test/team/app.git"
 NOT_OWNER = "この環境を操作する権限がありません"
 BUSY = "ほかの操作を実行中です"
 
@@ -160,10 +161,23 @@ class FakeDocker:
         self.exec_to_file_hook: Optional[Callable[[str, list[str], str], ExecResult]] = None
         self.git_answers: dict[str, Any] = {
             "repository": True,
-            "commits": {"HEAD": COMMIT_A, "main": COMMIT_A, COMMIT_A: COMMIT_A, COMMIT_B: COMMIT_B},
+            "toplevel": None,
+            "commits": {
+                "HEAD": COMMIT_A,
+                "main": COMMIT_A,
+                "refs/remotes/origin/main": COMMIT_A,
+                COMMIT_A: COMMIT_A,
+                COMMIT_B: COMMIT_B,
+            },
             "tree": [".env.example", "compose.yaml"],
             "env_example": "",
             "status": "",
+            "clone": ExecResult(0, ""),
+            "origin": ORIGIN_URL,
+            "fetch": ExecResult(0, ""),
+            "set_head": ExecResult(0, ""),
+            "default_branch": "main",
+            "on_default_branch": {COMMIT_A},
         }
         self.compose_services = ["web"]
         self.compose_exit = 0
@@ -267,8 +281,8 @@ class FakeDocker:
             return self._samba(command, dict(environment or {}))
         if name not in self.containers:
             raise DockerError("コンテナがありません")
-        if command[0] == "git":
-            return self._git(command)
+        if self._strip_timeout(command)[:1] == ["git"]:
+            return self._git(self._strip_timeout(command))
         if "compose" in command:
             if command[-2:] == ["config", "--services"]:
                 return ExecResult(0, "".join(service + "\n" for service in self.compose_services))
@@ -278,16 +292,60 @@ class FakeDocker:
             return ExecResult(0, self.docker_status + "\n")
         return ExecResult(0, self.unsaved_output + "\n")
 
+    @staticmethod
+    def _strip_timeout(command: list[str]) -> list[str]:
+        """``timeout [--kill-after=N] 秒数`` で包んだコマンドから、中のコマンドを取り出す。"""
+        if command[:1] != ["timeout"]:
+            return command
+        rest = command[1:]
+        while rest and rest[0].startswith("--"):
+            rest = rest[1:]
+        return rest[1:]
+
+    def git_args(self) -> list[tuple[Optional[str], list[str]]]:
+        """環境の中で実行した git の、作業の場所（``-C`` の値）と引数の一覧を返す。"""
+        found = []
+        for entry in self.execs:
+            command = self._strip_timeout(entry.command)
+            if command[:1] == ["git"]:
+                if command[1:2] == ["-C"]:
+                    found.append((command[2], command[3:]))
+                else:
+                    found.append((None, command[1:]))
+        return found
+
     def _git(self, command: list[str]) -> ExecResult:
         """環境の中の git の代役。作業フォルダは Git リポジトリで、決めておいた答えを返す。"""
-        args = command[3:] if command[1:3] == ["-C", "/workspace"] else command[1:]
+        workdir: Optional[str] = None
+        args = command[1:]
+        if args[:1] == ["-C"]:
+            workdir, args = args[1], args[2:]
         answers = self.git_answers
+        if args[:1] == ["clone"]:
+            return answers["clone"]
         if args == ["rev-parse", "--is-inside-work-tree"]:
             return ExecResult(0, "true\n") if answers["repository"] else ExecResult(128, "fatal: not a git repository\n")
         if args == ["rev-parse", "--show-toplevel"]:
-            return ExecResult(0, "/workspace\n") if answers["repository"] else ExecResult(128, "")
+            top = answers["toplevel"] or workdir or "/workspace"
+            return ExecResult(0, top + "\n") if answers["repository"] else ExecResult(128, "")
+        if args == ["remote", "get-url", "origin"]:
+            origin = answers["origin"]
+            return ExecResult(0, origin + "\n") if origin else ExecResult(2, "error: No such remote 'origin'\n")
+        if args[:2] == ["fetch", "--prune"]:
+            return answers["fetch"]
+        if args[:3] == ["remote", "set-head", "origin"]:
+            return answers["set_head"]
+        if args[:3] == ["symbolic-ref", "--quiet", "--short"]:
+            branch = answers["default_branch"]
+            return ExecResult(0, f"origin/{branch}\n") if branch else ExecResult(1, "")
+        if args[:2] == ["merge-base", "--is-ancestor"]:
+            return ExecResult(0, "") if args[2] in answers["on_default_branch"] else ExecResult(1, "")
         if args[:4] == ["rev-parse", "--verify", "--quiet", "--end-of-options"]:
             reference = args[4].removesuffix("^{commit}")
+            commit = answers["commits"].get(reference)
+            return ExecResult(0, commit + "\n") if commit else ExecResult(1, "")
+        if args[:3] == ["rev-parse", "--verify", "--quiet"]:
+            reference = args[3].removesuffix("^{commit}")
             commit = answers["commits"].get(reference)
             return ExecResult(0, commit + "\n") if commit else ExecResult(1, "")
         if args[:2] == ["ls-tree", "--name-only"]:
@@ -461,6 +519,10 @@ class FakeClaudecodeui:
 
     def complete_onboarding(self, token: str) -> None:
         self._enter("complete_onboarding", token)
+
+    def create_project(self, token: str, path: str, display_name: str) -> dict[str, Any]:
+        self._enter("create_project", token, path, display_name)
+        return {"projectId": "project-" + display_name, "path": path, "displayName": display_name}
 
     @property
     def preferences(self) -> dict[str, Any]:
@@ -708,6 +770,7 @@ __all__ = [
     "GitError",
     "NAS_PASSWORD",
     "NOT_OWNER",
+    "ORIGIN_URL",
     "NasError",
     "Platform",
     "SET_NAME",
