@@ -28,7 +28,7 @@ USAGE = """使い方:
   applab share remove <ユーザー名> [--env <環境>]
   applab env list
   applab env show [--env <環境>]
-  applab env create <名前> [--set <セット>]
+  applab env create <名前> [--set <セット>] [--repository <URL>]
   applab env stop [--env <環境>]
   applab env resume --env <環境>
   applab env delete [--env <環境>] [--yes]
@@ -63,7 +63,8 @@ USAGE = """使い方:
   applab user enable <ユーザー名>
   applab user reset-password <ユーザー名>
   applab user transfer <今の持ち主のユーザー名> <環境の名前> <新しい持ち主のユーザー名>
-秘密（キー、アクセストークン、パスワード、本番の秘密 APPLAB_PROD_<項目の名前>）は、Git リポジトリの最上位の .env に書く。"""
+秘密（キー、アクセストークン、パスワード、本番の秘密 APPLAB_PROD_<項目の名前>）は、作業フォルダの直下の .env
+（Git リポジトリの本体の作業ツリーの最上位。worktree の中で実行しても、作業フォルダの直下の .env を読む）に書く。"""
 
 TOKEN_HEADER = "X-Applab-Env-Token"
 TIMEOUT_SECONDS = 30
@@ -93,6 +94,7 @@ NOT_REGISTERED = "未登録"
 VALUE_OPTIONS = (
     "--env",
     "--set",
+    "--repository",
     "--mode",
     "--url",
     "--model",
@@ -342,11 +344,15 @@ def _env(action: str, positional: list[str], options: dict[str, Any], out: TextI
     if action == "show":
         _expect(positional, options, 0, ("--env",))
         detail = call_platform("GET", "/internal/environment", query=query) or {}
-        lines = [
-            ("状態", STATE_LABELS.get(detail.get("state"), str(detail.get("state", "")))),
-            ("セット", detail.get("set_name") or "-"),
-            ("環境の画面", detail.get("screen_url", "")),
-        ]
+        lines = [("状態", STATE_LABELS.get(detail.get("state"), str(detail.get("state", ""))))]
+        if detail.get("error_message"):
+            lines.append(("エラー", detail.get("error_message")))
+        lines.extend(
+            [
+                ("セット", detail.get("set_name") or "-"),
+                ("環境の画面", detail.get("screen_url", "")),
+            ]
+        )
         for app in detail.get("apps") or []:
             lines.append(("公開アプリ", app.get("name", ""), app.get("url", "")))
         lines.append(("SMB 共有", (detail.get("share") or {}).get("path", "")))
@@ -360,8 +366,11 @@ def _env(action: str, positional: list[str], options: dict[str, Any], out: TextI
             print("\t".join(str(item) for item in line), file=out)
         return 0
     if action == "create":
-        _expect(positional, options, 1, ("--set",))
-        call_platform("POST", "/internal/environments", {"name": positional[0], "set_name": options.get("--set")})
+        _expect(positional, options, 1, ("--set", "--repository"))
+        payload = {"name": positional[0], "set_name": options.get("--set")}
+        if options.get("--repository") is not None:
+            payload["repository_url"] = options.get("--repository")
+        call_platform("POST", "/internal/environments", payload)
         print(ACCEPTED, file=out)
         return 0
     if action == "stop":
@@ -443,6 +452,8 @@ def _production_show(detail: dict[str, Any], out: TextIO) -> None:
         ("前の版", *version(detail.get("previous"))),
         ("最後の結果", detail.get("last_result") or "無し"),
     ]
+    branch = detail.get("default_branch") or {}
+    lines.append(("リモートの既定のブランチ", branch.get("name") or branch.get("message") or "分かりません"))
     for app in detail.get("apps") or []:
         lines.append(("公開アプリ", app.get("name", ""), app.get("url", "")))
     lines.append(

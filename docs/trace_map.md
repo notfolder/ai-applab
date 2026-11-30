@@ -108,8 +108,8 @@
 | `DS-FN-RESOLVE-TARGET-ENVIRONMENT` | `src/applab/services/settings_command.py::SettingsCommandService.resolve_target_environment` | 関数 |
 | `DS-FN-REQUIRE-ADMIN-OWNER` | `src/applab/services/settings_command.py::SettingsCommandService.require_admin_owner` | 関数 |
 | `DS-FN-MERGE-CONNECTION-SETTINGS` | `src/applab/services/settings_command.py::SettingsCommandService.merge_connection_settings` | 関数 |
-| `DS-FN-READ-DOTENV-SECRETS` | `environment/tools/applab_secrets.py::read_dotenv_secrets` | 関数 |
-| `DS-SC-DOTENV-SECRETS-WITH-PRODUCTION` | `environment/tools/applab_secrets.py::parse_dotenv` | 秘密を書く `.env` の形式と変数の名前 |
+| `DS-FN-READ-DOTENV-SECRETS-FROM-APP-FOLDER` | `environment/tools/applab_secrets.py::read_dotenv_secrets` | 関数 |
+| `DS-SC-DOTENV-SECRETS-IN-APP-FOLDER` | `environment/tools/applab_secrets.py::parse_dotenv` | 秘密を書く `.env` の形式と変数の名前 |
 | `DS-FN-CHECK-SET-UPDATE` | `src/applab/services/skill_sets.py::SkillSetService.check_set_update` | 関数 |
 | `DS-FN-ALLOCATE-PUBLIC-PORT` | `src/applab/services/published_apps.py::PublishedAppService.allocate_public_port` | 関数 |
 | `DS-FN-VALIDATE-NAS-MOUNT` | `src/applab/services/nas_mounts.py::NasMountService.validate_nas_mount` | 関数 |
@@ -207,8 +207,8 @@
 | `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::enable_user` | API の入口 |
 | `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::reset_password` | API の入口 |
 | `DS-IF-ADMIN-CLI-WITH-TEST-MAIL` | `src/applab/cli.py::run` | 管理用のコマンド |
-| `DS-IF-SETTINGS-COMMAND-WITH-PRODUCTION` | `environment/tools/applab.py::main` | 環境の中のコマンド |
-| `DS-IF-SETTINGS-COMMAND-WITH-PRODUCTION` | `environment/tools/applab.py::call_platform` | 環境の中のコマンド専用の API の呼び出し |
+| `DS-IF-SETTINGS-COMMAND-WITH-REPOSITORY` | `environment/tools/applab.py::main` | 環境の中のコマンド |
+| `DS-IF-SETTINGS-COMMAND-WITH-REPOSITORY` | `environment/tools/applab.py::call_platform` | 環境の中のコマンド専用の API の呼び出し |
 | `DS-IF-LOGIN-SCREEN` | `frontend/src/views/LoginView.vue::LoginView` | 画面 |
 | `DS-IF-ENVIRONMENT-LIST-SCREEN-WITH-PRODUCTION` | `frontend/src/views/EnvironmentListView.vue::EnvironmentListView` | 画面 |
 | `DS-IF-ENVIRONMENT-CREATE-SCREEN` | `frontend/src/views/EnvironmentCreateView.vue::EnvironmentCreateView` | 画面 |
@@ -362,8 +362,8 @@
 | `DS-IF-NAS-MOUNT-API` | `src/applab/api/nas_mounts.py::remove_production_nas_mount` | API の入口 |
 | `DS-FN-START-BACKGROUND-TASKS` | `src/applab/main.py::start_background_tasks` | 関数 |
 | `DS-FN-START-BACKGROUND-TASKS` | `src/applab/main.py::stop_background_tasks` | 関数（止めるとき） |
-| `DS-FN-READ-DOTENV-SECRETS` | `environment/tools/applab_secrets.py::read_production_secret` | 関数（本番の秘密） |
-| `DS-SC-DOTENV-SECRETS-WITH-PRODUCTION` | `environment/tools/applab_secrets.py::production_secret_name` | 本番の秘密の変数の名前 APPLAB_PROD_<項目の名前> |
+| `DS-FN-READ-DOTENV-SECRETS-FROM-APP-FOLDER` | `environment/tools/applab_secrets.py::read_production_secret` | 関数（本番の秘密） |
+| `DS-SC-DOTENV-SECRETS-IN-APP-FOLDER` | `environment/tools/applab_secrets.py::production_secret_name` | 本番の秘密の変数の名前 APPLAB_PROD_<項目の名前> |
 | `DS-MD-PRODUCTION-DETAIL-VIEW` | `frontend/src/views/ProductionDetailView.vue` | 本番環境の詳細画面 |
 | `DS-IF-PRODUCTION-DETAIL-SCREEN` | `frontend/src/views/ProductionDetailView.vue::ProductionDetailView` | 画面 |
 | `DS-TS-PRODUCTION-CREATION-E2E` | `e2e/test_production.py::test_production_creation` | E2E テスト |

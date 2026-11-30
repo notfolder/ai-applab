@@ -1,6 +1,8 @@
 """``applab`` コマンドの秘密の読み取り。
 
-コマンドを実行したフォルダが入っている Git リポジトリの最上位の ``.env`` から、決まった名前の変数を読む。
+コマンドを実行したフォルダが入っている Git リポジトリの本体の作業ツリー（worktree ではない側）の最上位の
+``.env`` から、決まった名前の変数を読む。作業フォルダそのものをアプリの Git リポジトリにするので、作業フォルダの
+中でも worktree の中でも、通常は作業フォルダの直下の ``.env`` を読む。
 読む前に、Git リポジトリの中であること、``.env`` があること、``.env`` が Git の管理から外れていることを確かめる。
 ``.env`` は読むだけで書き換えない。標準ライブラリだけで書く。
 """
@@ -62,12 +64,36 @@ def parse_dotenv(text: str) -> dict[str, str]:
     return values
 
 
+def _main_worktree_root(cwd: str) -> Optional[str]:
+    """実行したフォルダが入っている Git リポジトリの、本体の作業ツリーの最上位のフォルダを返す。
+
+    ``git rev-parse --show-toplevel`` が成功しなければ None。``git rev-parse --path-format=absolute
+    --git-common-dir`` の答えが ``/.git`` で終わるときはその親のフォルダ、そうでないときは
+    ``git rev-parse --show-toplevel`` の答えを返す。
+
+    Args:
+        cwd: コマンドを実行したフォルダ。
+
+    Returns:
+        本体の作業ツリーの最上位のフォルダ。Git リポジトリの中でなければ None。
+    """
+    top = _git(["rev-parse", "--show-toplevel"], cwd)
+    if top is None or top.returncode != 0 or not top.stdout.strip():
+        return None
+    common = _git(["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd)
+    common_dir = common.stdout.strip() if common is not None and common.returncode == 0 else ""
+    if common_dir.rstrip("/").endswith("/.git"):
+        return os.path.dirname(common_dir.rstrip("/"))
+    return top.stdout.strip()
+
+
 def read_dotenv_secrets(names: Sequence[str], cwd: Optional[str] = None) -> dict[str, str]:
-    """Git リポジトリの最上位の ``.env`` から、操作に要る秘密を読む。
+    """Git リポジトリの本体の作業ツリーの最上位の ``.env`` から、操作に要る秘密を読む。
 
     次の順に確かめ、どこかで断ったら、その文言を持つ ``RuntimeError`` を出す。
 
-    1. 実行したフォルダが Git リポジトリの中にある
+    1. 実行したフォルダが Git リポジトリの中にある（本体の作業ツリーの最上位を求める。worktree の中で実行しても、
+       本体の作業ツリーの ``.env`` を読む）
     2. 最上位のフォルダに ``.env`` がある
     3. ``.env`` が Git の管理から外れている（``git check-ignore -q .env`` が成功する）
     4. 要る変数があり、値が空でない（決まった変数の順に見て、最初に欠けたものを知らせる）
@@ -83,10 +109,9 @@ def read_dotenv_secrets(names: Sequence[str], cwd: Optional[str] = None) -> dict
         RuntimeError: 確かめた結果、読めないとき。
     """
     folder = cwd or os.getcwd()
-    top = _git(["rev-parse", "--show-toplevel"], folder)
-    if top is None or top.returncode != 0 or not top.stdout.strip():
+    root = _main_worktree_root(folder)
+    if root is None:
         raise RuntimeError(NOT_IN_REPOSITORY)
-    root = top.stdout.strip()
     path = os.path.join(root, DOTENV_FILE)
     if not os.path.isfile(path):
         raise RuntimeError(NO_DOTENV)
@@ -108,7 +133,7 @@ def production_secret_name(item_name: str) -> str:
 
 
 def read_production_secret(item_name: str, cwd: Optional[str] = None) -> str:
-    """本番の秘密を、Git リポジトリの最上位の ``.env`` の ``APPLAB_PROD_<項目の名前>`` から読む。
+    """本番の秘密を、Git リポジトリの本体の作業ツリーの最上位の ``.env`` の ``APPLAB_PROD_<項目の名前>`` から読む。
 
     確かめの順とエラーは ``read_dotenv_secrets`` と同じ。項目の名前の形式は基盤が確かめる。
 

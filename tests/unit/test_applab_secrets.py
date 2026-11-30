@@ -185,3 +185,41 @@ def test_本番の秘密も読む前にGitとenvを確かめる(repository):
     with pytest.raises(RuntimeError) as caught:
         applab_secrets.read_production_secret("DB_PASSWORD", cwd=str(repository))
     assert str(caught.value) == NO_DOTENV
+
+
+# ---- worktree の中で実行したとき ----
+
+
+def committed(folder):
+    """.gitignore に .env を書いてコミットした作業フォルダにする。"""
+    write(folder, ".gitignore", ".env\n")
+    git(folder, "add", ".gitignore")
+    git(folder, "-c", "user.name=t", "-c", "user.email=t@t.test", "commit", "-q", "-m", "init")
+
+
+def test_worktreeの中で実行しても本体の作業ツリーの最上位のenvを読む(repository, tmp_path):
+    committed(repository)
+    write(repository, ".env", "APPLAB_AI_KEY=sk-main-1111\n")
+    worktree = tmp_path / "workspace-worktrees" / "feature-a"
+    git(repository, "worktree", "add", "-q", "-b", "feature-a", str(worktree))
+    write(worktree, ".env", "APPLAB_AI_KEY=sk-worktree-2222\n")
+    assert read(["APPLAB_AI_KEY"], worktree) == {"APPLAB_AI_KEY": "sk-main-1111"}
+    nested = worktree / "src"
+    nested.mkdir()
+    assert read(["APPLAB_AI_KEY"], nested) == {"APPLAB_AI_KEY": "sk-main-1111"}
+
+
+def test_worktreeの中で実行して本体の作業ツリーにenvが無ければ断る(repository, tmp_path):
+    committed(repository)
+    worktree = tmp_path / "workspace-worktrees" / "feature-b"
+    git(repository, "worktree", "add", "-q", "-b", "feature-b", str(worktree))
+    write(worktree, ".env", "APPLAB_AI_KEY=sk-worktree-2222\n")
+    assert failure(["APPLAB_AI_KEY"], worktree) == NO_DOTENV
+
+
+def test_本番の秘密もworktreeの中から本体の作業ツリーのenvを読む(repository, tmp_path):
+    committed(repository)
+    write(repository, ".env", "APPLAB_PROD_DB_PASSWORD=prod-secret-3333\n")
+    worktree = tmp_path / "workspace-worktrees" / "feature-c"
+    git(repository, "worktree", "add", "-q", "-b", "feature-c", str(worktree))
+    assert applab_secrets.read_production_secret("DB_PASSWORD", cwd=str(worktree)) == "prod-secret-3333"
