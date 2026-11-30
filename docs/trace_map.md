@@ -33,7 +33,7 @@
 | `DS-MD-COMMAND-INTERNAL-API` | `src/applab/api/internal.py` | 環境の中のコマンド専用の API |
 | `DS-MD-ADMIN-CLI` | `src/applab/cli.py` | 管理用のコマンド |
 | `DS-MD-APPLAB-TOOL` | `environment/tools/applab.py` | 環境の中の `applab` コマンドの入口。標準ライブラリだけで書く |
-| `DS-MD-APPLAB-SECRETS-TOOL` | `environment/tools/applab_secrets.py` | `applab` の秘密の読み取り（Git リポジトリの最上位の `.env`）。標準ライブラリだけで書く |
+| `DS-MD-APPLAB-SECRETS-TOOL` | `environment/tools/applab_secrets.py` | `applab` の秘密の読み取り（本体の作業ツリーの最上位の `.env`。本番の秘密を含む）。標準ライブラリだけで書く |
 | `DS-MD-DOCKER-CLIENT` | `external/docker/src/docker_client.py` | Docker の連携ライブラリ |
 | `DS-MD-CLAUDECODEUI-CLIENT` | `external/claudecodeui/src/claudecodeui_client.py` | claudecodeui の連携ライブラリ |
 | `DS-MD-GIT-REPOSITORY-CLIENT` | `external/skill-set-repository/src/git_repository_client.py` | セットのリポジトリの連携ライブラリ |
@@ -78,7 +78,7 @@
 | `DS-CL-NAS-VOLUME-CLIENT` | `external/nas/src/nas_volume_client.py::NasError` | 連携ライブラリの例外 |
 | `DS-SC-USERS-TABLE` | `src/applab/models.py::User` | データクラス |
 | `DS-SC-CONNECTION-SETTINGS-TABLE` | `src/applab/models.py::ConnectionSettings` | データクラス |
-| `DS-SC-ENVIRONMENTS-TABLE` | `src/applab/models.py::Environment` | データクラス |
+| `DS-SC-ENVIRONMENTS-TABLE-WITH-PROJECT-WARNING` | `src/applab/models.py::Environment` | データクラス |
 | `DS-SC-PUBLISHED-APPS-TABLE-WITH-PRODUCTION` | `src/applab/models.py::PublishedApp` | データクラス |
 | `DS-SC-APP-VIEWERS-TABLE` | `src/applab/models.py::AppViewer` | データクラス |
 | `DS-SC-SHARE-PERMISSIONS-TABLE` | `src/applab/models.py::SharePermission` | データクラス |
@@ -232,7 +232,7 @@
 | `DS-TS-SECRETS-FROM-DOTENV-E2E` | `e2e/test_settings_command.py::test_secrets_from_dotenv` | E2E テスト |
 | `DS-TS-MISSING-DOTENV-VARIABLE-E2E` | `e2e/test_settings_command.py::test_missing_dotenv_variable` | E2E テスト |
 | `DS-TS-USER-ADMINISTRATION-BY-COMMAND-E2E` | `e2e/test_settings_command.py::test_user_administration_by_command` | E2E テスト |
-| `DS-TS-COMMON-SKILLS-GUIDE-SETTINGS-E2E` | `e2e/test_settings_command.py::test_common_skills_guide_settings` | E2E テスト |
+| `DS-TS-COMMON-SKILLS-GUIDE-SETTINGS-WITH-APP-FOLDER-E2E` | `e2e/test_settings_command.py::test_common_skills_guide_settings` | E2E テスト |
 | `DS-TS-UI-LANGUAGE-FROM-BROWSER-E2E` | `e2e/test_settings_command.py::test_ui_language_from_browser` | E2E テスト |
 | `DS-TS-NESTED-DOCKER-COMPOSE-APP-E2E` | `e2e/test_apps_and_storage.py::test_nested_docker_compose_app` | E2E テスト |
 | `DS-TS-NESTED-DOCKER-AFTER-RECREATION-E2E` | `e2e/test_apps_and_storage.py::test_nested_docker_after_recreation` | E2E テスト |
@@ -366,8 +366,8 @@
 | `DS-SC-DOTENV-SECRETS-IN-APP-FOLDER` | `environment/tools/applab_secrets.py::production_secret_name` | 本番の秘密の変数の名前 APPLAB_PROD_<項目の名前> |
 | `DS-MD-PRODUCTION-DETAIL-VIEW` | `frontend/src/views/ProductionDetailView.vue` | 本番環境の詳細画面 |
 | `DS-IF-PRODUCTION-DETAIL-SCREEN-WITH-DEFAULT-BRANCH` | `frontend/src/views/ProductionDetailView.vue::ProductionDetailView` | 画面 |
-| `DS-TS-PRODUCTION-CREATION-E2E` | `e2e/test_production.py::test_production_creation` | E2E テスト |
-| `DS-TS-RELEASE-E2E` | `e2e/test_production.py::test_release` | E2E テスト |
+| `DS-TS-PRODUCTION-CREATION-WITH-PUSH-E2E` | `e2e/test_production.py::test_production_creation` | E2E テスト |
+| `DS-TS-RELEASE-FROM-DEFAULT-BRANCH-E2E` | `e2e/test_production.py::test_release` | E2E テスト |
 | `DS-TS-AUTO-ROLLBACK-E2E` | `e2e/test_production.py::test_auto_rollback` | E2E テスト |
 | `DS-TS-PRODUCTION-OPERATIONS-E2E` | `e2e/test_production.py::test_production_operations` | E2E テスト |
 | `DS-TS-PRODUCTION-DOTENV-AND-LIMITS-E2E` | `e2e/test_production.py::test_production_dotenv_and_limits` | E2E テスト |
@@ -377,7 +377,7 @@
 | `DS-TS-PRODUCTION-SCREEN-E2E` | `e2e/test_production.py::test_production_screen_nas_mount` | E2E テスト（NAS のマウントの手順。real モードだけ） |
 | `DS-TS-NAS-MOUNT-FROM-SCREEN-E2E` | `e2e/test_nas_mount_from_screen.py::test_nas_mount_from_screen` | E2E テスト（real モードだけ） |
 | `DS-TS-PRODUCTION-DELETE-RULES-E2E` | `e2e/test_production.py::test_production_delete_rules` | E2E テスト |
-| `DS-TS-OWNER-TRANSFER-E2E` | `e2e/test_owner_transfer.py::test_owner_transfer` | E2E テスト |
+| `DS-TS-OWNER-TRANSFER-WITH-GIT-CHECK-E2E` | `e2e/test_owner_transfer.py::test_owner_transfer` | E2E テスト |
 | `DS-TS-COMMON-SKILLS-GUIDE-PRODUCTION-E2E` | `e2e/test_production.py::test_common_skills_guide_production` | E2E テスト |
 | `DS-TS-MOCK-MAIL-SERVER` | `e2e/test_production.py::test_auto_rollback` | テスト用のメールサーバー（Mailpit）に届いたメールを API で確かめるテスト |
 | `DS-SC-PRODUCTION-ENVIRONMENTS-TABLE` | `src/applab/models.py::ProductionEnvironment` | データクラス |
@@ -402,3 +402,9 @@
 | `DS-FN-FETCH-REMOTE-DEFAULT-BRANCH` | `src/applab/services/remote_branch.py::RemoteBranchChecker.fetch_remote_default_branch` | 関数 |
 | `DS-FN-RESOLVE-COMMIT-ON-DEFAULT-BRANCH` | `src/applab/services/remote_branch.py::RemoteBranchChecker.resolve_commit` | 関数 |
 | `DS-FN-READ-DEFAULT-BRANCH-NAME` | `src/applab/services/remote_branch.py::RemoteBranchChecker.read_default_branch_name` | 関数 |
+| `DS-TS-ENVIRONMENT-CREATION-WITH-REPOSITORY-E2E` | `e2e/test_app_folder.py::test_environment_creation_with_repository` | E2E テスト |
+| `DS-TS-REPOSITORY-URL-ERRORS-E2E` | `e2e/test_app_folder.py::test_repository_url_errors` | E2E テスト |
+| `DS-TS-APP-FOLDER-PERMISSIONS-E2E` | `e2e/test_app_folder.py::test_app_folder_permissions` | E2E テスト |
+| `DS-TS-COMMON-SKILLS-GUIDE-APP-FOLDER-E2E` | `e2e/test_app_folder.py::test_common_skills_guide_app_folder` | E2E テスト |
+| `DS-TS-PUSH-REQUIRED-FOR-PRODUCTION-E2E` | `e2e/test_production.py::test_push_required_for_production` | E2E テスト |
+| `DS-TS-E2E-APP-GIT-SERVER` | `e2e/test_production.py::test_push_required_for_production` | E2E のアプリのリポジトリを置く Git サーバー（app-git）に push と取り込みを行い、止めて接続できないことを確かめるテスト |

@@ -20,18 +20,23 @@ from conftest import (
     client,
     commit_production_app,
     create_environment,
+    create_app_repository,
     create_production,
     ensure_pushed_workspace,
+    git_with_token,
     mail_text,
     production_container,
     production_of,
     push_to_default_branch,
     register_address,
+    run_in_app_git,
     run_in_environment,
     run_in_production,
     run_on_nas,
     set_basic_dotenv,
+    set_origin,
     stack_container,
+    stop_environment,
     unique,
     wait_for_mail,
     wait_production,
@@ -475,3 +480,86 @@ def test_common_skills_guide_production(make_user: Callable[..., dict[str, str]]
         assert text in settings_skill, text
     assert re.search(r"本番のデータも消えます", settings_skill)
 
+
+def test_push_required_for_production(make_user: Callable[..., dict[str, str]], login: Callable[..., Any]) -> None:
+    """リモートの既定のブランチに push していなければ本番環境を作れず、既定のブランチにあるコミットだけを
+    リリースでき、前の版に戻すときは確かめないこと。"""
+    owner, api, _address = owner_with_address(make_user, "push")
+    x = create_environment(api, unique("x"))
+    y = create_environment(api, unique("y"))
+    stop_environment(api, y["id"])
+    repository = create_app_repository()
+    repository_name = repository.rsplit("/", 1)[-1]
+    # 1. 作業フォルダが空のまま applab prod create を実行する
+    code, _out, err = applab(x["id"], "prod", "create")
+    assert (code, err.strip()) == (1, "作業フォルダが Git リポジトリではありません"), err
+    # 2. git init してコミットし、origin を H 以外のホストにして実行する
+    first = commit_production_app(x["id"], "version-1", push=False)
+    set_origin(x["id"], "http://other.example.test/team/app.git")
+    code, _out, err = applab(x["id"], "prod", "create")
+    assert (code, err.strip()) == (1, "リモートのリポジトリが、接続設定の Git のホストと違います"), err
+    # 3. origin を R にして（push はせずに）実行する
+    set_origin(x["id"], repository)
+    code, _out, err = applab(x["id"], "prod", "create")
+    assert (code, err.strip()) == (1, "リモートの既定のブランチが分かりません。リモートのリポジトリに push してください"), err
+    # 4. main を R に push して実行する → 本番環境ができる
+    code, output = git_with_token(x["id"], "push -q origin HEAD:refs/heads/main")
+    assert code == 0, output
+    code, out, err = applab(x["id"], "prod", "create")
+    assert (code, out.strip()) == (0, ACCEPTED), out + err
+    wait_production(api, x["id"], "running", 180)
+    # 5. 停止中の Y を対象に実行する
+    code, _out, err = applab(x["id"], "prod", "create", "--env", y["name"])
+    assert (code, err.strip()) == (1, "環境を再開してから本番環境を作ってください"), err
+    # 6 と 7 の前に、本番の公開アプリと本番の .env の項目をそろえ、既定のブランチの版を 1 度リリースしておく
+    assert applab(x["id"], "app", "add", "web", "8000", "--prod")[0] == 0
+    set_basic_dotenv(x["id"])
+    assert applab(x["id"], "prod", "release")[0] == 0
+    wait_production(api, x["id"], "running", last_result="リリースしました")
+    assert production_of(api, x["id"])["current"]["commit"] == first
+    # 6. ブランチ feature-a にコミットして push し、そのコミットを指定してリリースする
+    code, output = run_in_environment(
+        x["id"],
+        "git switch -q -c feature-a && echo feature > feature.txt && git add feature.txt"
+        " && git -c user.name=e2e -c user.email=e2e@example.test commit -q -m feature && git rev-parse HEAD",
+    )
+    assert code == 0, output
+    feature = output.strip().splitlines()[-1]
+    code, output = git_with_token(x["id"], "push -q origin feature-a")
+    assert code == 0, output
+    code, _out, err = applab(x["id"], "prod", "release", "--commit", feature)
+    assert (code, err.strip()) == (1, "そのコミットはリモートの既定のブランチ（main）にありません"), err
+    # 7. 別の作業コピーから R の main に feature-a をマージして push し、--commit なしでリリースする
+    work = f"/tmp/{unique('merge')}"
+    code, output = run_in_app_git(
+        f"set -e; git clone -q /srv/git/{repository_name} {work}; cd {work};"
+        " git -c user.name=e2e -c user.email=e2e@example.test merge -q --no-ff origin/feature-a -m merge;"
+        f" git push -q origin HEAD:main; git rev-parse HEAD; rm -rf {work}"
+    )
+    assert code == 0, output
+    merged = output.strip().splitlines()[-1]
+    code, out, err = applab(x["id"], "prod", "release")
+    assert (code, out.strip()) == (0, ACCEPTED), out + err
+    wait_until(lambda: (production_of(api, x["id"])["current"] or {}).get("commit") == merged, 60, what="マージした版")
+    wait_production(api, x["id"], "running", last_result="リリースしました")
+    code, out, _err = applab(x["id"], "prod", "show")
+    assert f"今の版\t{merged}" in out and "リモートの既定のブランチ\tmain" in out.splitlines(), out
+    # 8. 本番環境の詳細画面のリリースの欄
+    page = login(owner)
+    page.goto(f"{BASE}/environments/{x['id']}/production")
+    wait_until(lambda: "リモートの既定のブランチ: main" in page.get_by_test_id("prod-default-branch").inner_text(), 30,
+               what="リモートの既定のブランチの表示")
+    assert "空ならリモートの既定のブランチの最新" in page.get_by_test_id("prod-commit-hint").inner_text()
+    # 9 と 10. H を止めてリリースすると接続できないと断られ、前の版に戻すは確かめずにできる
+    app_git = stack_container("app-git")
+    app_git.stop(timeout=10)
+    try:
+        code, _out, err = applab(x["id"], "prod", "release")
+        assert (code, err.strip()) == (1, "リモートのリポジトリに接続できませんでした"), err
+        code, out, err = applab(x["id"], "prod", "rollback", "--yes")
+        assert (code, out.strip()) == (0, ACCEPTED), out + err
+        wait_production(api, x["id"], "running", last_result="前の版に戻しました")
+        assert production_of(api, x["id"])["current"]["commit"] == first
+    finally:
+        app_git.start()
+        wait_until(lambda: run_in_app_git("test -d /srv/git")[0] == 0, 30, what="E2E の Git サーバーの再起動")
