@@ -172,16 +172,19 @@ class NotificationService:
     def submit(self, message: NotificationMessage) -> None:
         """送り直しつきの送信を、覚えたイベントループの 1 つの仕事として始める。
 
-        イベントループを覚えていなければ（管理用のコマンドやテスト）、別スレッドで送る。
+        イベントループを覚えていなければ（管理用のコマンドやテスト）、呼んだスレッドでそのまま送る。
         """
         loop = self._loop
-        if loop is None or loop.is_closed():
-            threading.Thread(target=lambda: asyncio.run(self.send_with_retry(message)), daemon=True).start()
-            return
         try:
             running = asyncio.get_running_loop()
         except RuntimeError:
             running = None
+        if loop is None or loop.is_closed():
+            if running is None:
+                asyncio.run(self.send_with_retry(message))
+            else:
+                threading.Thread(target=lambda: asyncio.run(self.send_with_retry(message)), daemon=True).start()
+            return
         if running is loop:
             task = loop.create_task(self.send_with_retry(message))
         else:

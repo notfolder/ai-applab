@@ -28,12 +28,22 @@ from applab.api.dependencies import register_error_handlers
 from applab.config import ENVIRONMENT_UID, Settings
 from applab.database import create_session_factory
 from applab.security import IdentitySigner, PasswordHasher, SessionManager
+from applab.services.app_probe import AppProbe
 from applab.services.connection_settings import ConnectionSettingsService
 from applab.services.environments import EnvironmentService
 from applab.services.gate import GateService
+from applab.services.monitoring import ProductionMonitor
 from applab.services.nas_mounts import NasMountService
+from applab.services.notifications import NotificationService
+from applab.services.owner_transfer import OwnerTransferService
+from applab.services.production import ProductionService
+from applab.services.production_dotenv import ProductionDotenvService
+from applab.services.production_provisioner import ProductionProvisioner
 from applab.services.provisioner import EnvironmentProvisioner
 from applab.services.published_apps import PublishedAppService
+from applab.services.relay import RelayPolicy, RelayServer
+from applab.services.relay_records import RelayRecordStore
+from applab.services.releases import ReleaseManager
 from applab.services.settings_command import SettingsCommandService
 from applab.services.shares import ShareService
 from applab.services.skill_sets import SkillSetService
@@ -55,8 +65,8 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
 
     Args:
         settings: 基盤の設定。
-        **overrides: 差し替える部品（``docker``、``git``、``nas``、``claudecodeui``、``spawn``、``sleep``）。
-            テストで渡す。
+        **overrides: 差し替える部品（``docker``、``git``、``nas``、``claudecodeui``、``spawn``、``sleep``、
+            ``clock``、``mail``、``probe``、``retry_wait``、``open_socket``）。テストで渡す。
 
     Returns:
         業務の処理の一式。
@@ -88,10 +98,32 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
     if "spawn" in overrides:
         environment_options["spawn"] = overrides["spawn"]
     environment_service = EnvironmentService(sessions, settings, provisioner, skill_sets, **environment_options)
-    users = UserService(sessions, hasher, shares, environment_service)
+
+    notifier_options = {"retry_wait": overrides["retry_wait"]} if "retry_wait" in overrides else {}
+    notifier = NotificationService(sessions, settings, mail_client=overrides.get("mail"), **notifier_options)
+    probe = overrides.get("probe") or AppProbe()
+    relay_records = RelayRecordStore(sessions)
+    production_provisioner = ProductionProvisioner(sessions, settings, docker, nas, **timing)
+    productions = ProductionService(
+        sessions,
+        settings,
+        production_provisioner,
+        ReleaseManager(settings, docker),
+        ProductionDotenvService(sessions, settings),
+        probe,
+        notifier,
+        relay_records,
+        **environment_options,
+    )
+    relay_options = {"open_socket": overrides["open_socket"]} if "open_socket" in overrides else {}
+    relay = RelayServer(sessions, RelayPolicy(), relay_records, production_provisioner.relay_socket, **relay_options)
+    monitor = ProductionMonitor(sessions, settings, probe, notifier, relay_records)
+
+    users = UserService(sessions, hasher, shares, environment_service, productions=productions)
     connection_settings = ConnectionSettingsService(sessions)
     published_apps = PublishedAppService(sessions, settings)
-    nas_mounts = NasMountService(sessions, settings, environment_service)
+    nas_mounts = NasMountService(sessions, settings, environment_service, productions)
+    owner_transfer = OwnerTransferService(sessions, settings, environment_service, shares, notifier)
     return SimpleNamespace(
         settings=settings,
         sessions=sessions,
@@ -106,6 +138,14 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
         connection_settings=connection_settings,
         published_apps=published_apps,
         nas_mounts=nas_mounts,
+        notifier=notifier,
+        probe=probe,
+        relay_records=relay_records,
+        production_provisioner=production_provisioner,
+        productions=productions,
+        relay=relay,
+        monitor=monitor,
+        owner_transfer=owner_transfer,
         gate=GateService(sessions, settings, session_manager, signer, claudecodeui),
         settings_command=SettingsCommandService(
             sessions,
@@ -117,6 +157,9 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
             nas_mounts,
             users,
             connection_settings,
+            productions=productions,
+            owner_transfer=owner_transfer,
+            relay_records=relay_records,
         ),
     )
 

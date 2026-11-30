@@ -940,3 +940,253 @@ def test_コマンドで接続設定とパスワードを変えられ出力に�
 
 def test_一般の利用者の環境からのコマンドの利用者の管理は断られる(platform, command):
     assert command("user", "list") == (1, [], [ADMIN_ONLY])
+
+
+# ---- 本番環境（環境の中のコマンド専用の API） ----
+
+GIT_SETTINGS = {
+    "ai_mode": "subscription",
+    "git_kind": "gitlab",
+    "git_host": "git.test",
+    "git_token": "token-0001",
+    "git_user_name": "太郎",
+    "git_user_email": "taro@example.test",
+}
+NO_PRODUCTION = "本番環境はありません"
+
+
+@pytest.fixture
+def prod_env(platform, taro, env):
+    """メールアドレスを登録した持ち主の環境（本番環境はまだ無い）。"""
+    assert taro.put("/api/connection-settings", json=GIT_SETTINGS).status_code == 200
+    return env
+
+
+def create_prod(inside, headers, **params):
+    response = inside.post("/internal/production", headers=headers, params=params)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+PRODUCTION_CALLS = [
+    ("GET", "/internal/production", None),
+    ("DELETE", "/internal/production", None),
+    ("POST", "/internal/production/release", {"commit": ""}),
+    ("POST", "/internal/production/rollback", None),
+    ("POST", "/internal/production/restart", {"service": ""}),
+    ("POST", "/internal/production/stop", None),
+    ("POST", "/internal/production/resume", None),
+    ("GET", "/internal/production/dotenv", None),
+    ("PUT", "/internal/production/dotenv/A", {"value": "1"}),
+    ("DELETE", "/internal/production/dotenv/A", None),
+    ("PUT", "/internal/production/limits", {"memory": 2}),
+    ("PUT", "/internal/production/startup-wait", {"minutes": 3}),
+    ("GET", "/internal/production/relay-records", None),
+    ("GET", "/internal/apps?prod=1", None),
+    ("POST", "/internal/apps?prod=1", {"name": "web-app", "port": 3000}),
+    ("GET", "/internal/nas-mounts?prod=1", None),
+    ("POST", "/internal/nas-mounts?prod=1", {"nas_path": "team", "target_path": "/mnt/nas/team"}),
+]
+
+
+@pytest.mark.parametrize("method,url,body", PRODUCTION_CALLS)
+def test_本番環境が無ければ作成のほかは404(platform, inside, prod_env, method, url, body):
+    _environment_id, headers = prod_env
+    response = inside.request(method, url, headers=headers, json=body)
+    assert_error(response, 404, NO_PRODUCTION)
+
+
+@pytest.mark.parametrize("method,url,body", [("POST", "/internal/production", None)] + PRODUCTION_CALLS)
+def test_本番環境のAPIも合言葉が違えば401(platform, inside, prod_env, method, url, body):
+    response = inside.request(method, url, headers={"X-Applab-Env-Token": "wrong"}, json=body)
+    assert response.status_code == 401
+
+
+def test_本番環境の作成と詳細と環境の名前での指定(platform, taro, inside, prod_env):
+    environment_id, headers = prod_env
+    other_id = taro.post("/api/environments", json={"name": "other-env"}).json()["id"]
+    created = create_prod(inside, headers, env="other-env")
+    assert created["environment_id"] == other_id
+    detail = inside.get("/internal/production", headers=headers, params={"env": "other-env"}).json()
+    assert detail["state"] == "running"
+    assert detail["environment_name"] == "other-env"
+    assert detail["limits"] == {"memory_gb": 2, "cpus": 1, "memory_max": 4, "cpus_max": 2}
+    assert_error(inside.get("/internal/production", headers=headers), 404, NO_PRODUCTION)
+    assert_error(inside.post("/internal/production", headers=headers, params={"env": "nothing"}), 404, "その環境はありません")
+    assert_error(inside.post("/internal/production", headers=headers, params={"env": "other-env"}), 400, "本番環境は既にあります")
+    assert environment_id
+
+
+def test_本番環境の作成はメールアドレスが無ければ断る(platform, inside, env):
+    _environment_id, headers = env
+    assert_error(inside.post("/internal/production", headers=headers), 400, "接続設定にメールアドレスを登録してください")
+
+
+def test_本番環境のAPIのエラーは画面と同じ文言(platform, inside, prod_env):
+    environment_id, headers = prod_env
+    create_prod(inside, headers)
+    assert_error(
+        inside.post("/internal/production/release", headers=headers, json={"commit": ""}),
+        400,
+        "先に本番の公開アプリを登録してください",
+    )
+    assert inside.post("/internal/apps", headers=headers, params={"prod": "1"}, json={"name": "web-app", "port": 3000}).status_code == 200
+    platform.docker.git_answers["repository"] = False
+    assert_error(
+        inside.post("/internal/production/release", headers=headers, json={"commit": ""}),
+        400,
+        "作業フォルダが Git リポジトリではありません",
+    )
+    platform.docker.git_answers["repository"] = True
+    assert_error(
+        inside.post("/internal/production/release", headers=headers, json={"commit": "nope"}), 400, "そのコミットはありません"
+    )
+    platform.docker.git_answers["tree"] = ["compose.yaml"]
+    assert_error(inside.post("/internal/production/release", headers=headers, json={}), 400, ".env.example がありません")
+    platform.docker.git_answers["tree"] = [".env.example"]
+    assert_error(inside.post("/internal/production/release", headers=headers, json={}), 400, "compose のファイルがありません")
+    platform.docker.git_answers["tree"] = [".env.example", "compose.yaml"]
+    platform.docker.git_answers["env_example"] = "DB_PASSWORD=\nAPI_KEY=\n"
+    assert_error(
+        inside.post("/internal/production/release", headers=headers, json={}),
+        400,
+        "本番の .env に次の項目がありません: DB_PASSWORD, API_KEY",
+    )
+    assert_error(inside.post("/internal/production/rollback", headers=headers), 400, "戻せる前の版がありません")
+    assert_error(
+        inside.post("/internal/production/restart", headers=headers, json={"service": "web"}), 400, "そのサービスはありません"
+    )
+    assert_error(
+        inside.put("/internal/production/dotenv/bad-name", headers=headers, json={"value": "1"}),
+        400,
+        "項目の名前は半角の英大文字、数字、下線にしてください",
+    )
+    assert_error(
+        inside.put("/internal/production/dotenv/A", headers=headers, json={"value": "a\nb"}), 400, "値に改行は使えません"
+    )
+    assert_error(
+        inside.put("/internal/production/dotenv/A", headers=headers, json={"value": "v" * 4001}), 400, "値は 4000 文字までです"
+    )
+    assert_error(inside.delete("/internal/production/dotenv/NOPE", headers=headers), 400, "その項目はありません")
+    assert_error(
+        inside.put("/internal/production/limits", headers=headers, json={"memory": 9}), 400, "上限は最大でメモリ 4GB、CPU 2 個です"
+    )
+    assert_error(
+        inside.put("/internal/production/startup-wait", headers=headers, json={"minutes": 31}),
+        400,
+        "1 から 30 までの分で指定してください",
+    )
+    platform.services.productions._update(platform.services.productions.production_id_of(environment_id), busy_operation="restart")
+    assert_error(inside.post("/internal/production/stop", headers=headers), 409, BUSY)
+
+
+def test_リリースから前の版に戻すまで(platform, inside, prod_env):
+    environment_id, headers = prod_env
+    create_prod(inside, headers)
+    inside.post("/internal/apps", headers=headers, params={"prod": "1"}, json={"name": "web-app", "port": 3000})
+    inside.put("/internal/production/dotenv/DB_PASSWORD", headers=headers, json={"value": "secret-value-1234", "is_secret": True})
+    platform.docker.git_answers["env_example"] = "DB_PASSWORD=\n"
+    platform.docker.git_answers["status"] = "?? new.txt\n"
+    released = inside.post("/internal/production/release", headers=headers, json={"commit": ""}).json()
+    assert released["uncommitted"] is True
+    platform.docker.git_answers["status"] = ""
+    second = inside.post("/internal/production/release", headers=headers, json={"commit": "main"}).json()
+    assert second["uncommitted"] is False
+    detail = inside.get("/internal/production", headers=headers).json()
+    assert (detail["state"], detail["last_result"], detail["monitoring_state"]) == ("running", "リリースしました", "up")
+    assert detail["previous"] is not None
+    assert detail["dotenv"] == [{"name": "DB_PASSWORD", "value": "****1234", "is_secret": True}]
+    assert inside.get("/internal/production/dotenv", headers=headers).json() == detail["dotenv"]
+    assert inside.post("/internal/production/rollback", headers=headers).status_code == 200
+    detail = inside.get("/internal/production", headers=headers).json()
+    assert (detail["last_result"], detail["previous"]) == ("前の版に戻しました", None)
+    assert inside.get("/internal/production/relay-records", headers=headers).json() == []
+    assert inside.put("/internal/production/startup-wait", headers=headers, json={"minutes": 5}).json()["id"]
+    assert inside.delete("/internal/production", headers=headers).json() == {"accepted": True}
+    assert_error(inside.get("/internal/production", headers=headers), 404, NO_PRODUCTION)
+
+
+def test_prodの公開アプリと開ける人とNASのマウント(platform, inside, prod_env):
+    environment_id, headers = prod_env
+    platform.api_user("jiro")
+    create_prod(inside, headers)
+    prod = {"prod": "1"}
+    app = inside.post("/internal/apps", headers=headers, params=prod, json={"name": "web-app", "port": 3000}).json()
+    assert app["production_id"] is not None
+    assert inside.get("/internal/apps", headers=headers).json() == []
+    assert [a["name"] for a in inside.get("/internal/apps", headers=headers, params=prod).json()] == ["web-app"]
+    viewers = inside.post("/internal/apps/web-app/viewers", headers=headers, params=prod, json={"username": "jiro"}).json()
+    assert [v["username"] for v in viewers["viewers"]] == ["taro", "jiro"]
+    assert inside.put("/internal/apps/web-app/visibility", headers=headers, params=prod, json={"visibility": "all"}).json()["visibility"] == "all"
+    assert_error(inside.delete("/internal/apps/web-app/viewers/jiro", headers=headers), 400, "その公開アプリはありません")
+    assert inside.delete("/internal/apps/web-app/viewers/jiro", headers=headers, params=prod).status_code == 200
+    accepted = inside.post(URL, headers=headers, params=prod, json={"nas_path": "team", "target_path": "/mnt/nas/team"}).json()
+    assert accepted == {"accepted": True, "is_caller": False}
+    assert inside.get(URL, headers=headers, params=prod).json() == [{"nas_path": "team", "target_path": "/mnt/nas/team", "read_only": False}]
+    assert inside.get(URL, headers=headers).json() == []
+    production_id = platform.services.productions.production_id_of(environment_id)
+    spec = platform.docker.specs[platform.settings.production_container(production_id)]
+    assert any(mount["Target"] == "/mnt/nas/team" for mount in spec.mounts)
+    assert_error(inside.post(URL, headers=headers, params=prod, json={"nas_path": "../x", "target_path": "/mnt/nas/x"}), 400, OUTSIDE)
+    assert inside.request("DELETE", URL, headers=headers, params={**prod, "target_path": "/mnt/nas/team"}).status_code == 200
+    assert inside.delete("/internal/apps/web-app", headers=headers, params=prod).status_code == 200
+
+
+def test_利用者の一覧に本番環境を持つかがある(platform, inside, prod_env):
+    _environment_id, headers = prod_env
+    admin = platform.admin()
+    admin_env = admin.post("/api/environments", json={"name": "admin-env"})
+    if admin_env.status_code != 200:
+        admin.put("/api/connection-settings", json={"ai_mode": "subscription"})
+        admin_env = admin.post("/api/environments", json={"name": "admin-env"})
+    admin_headers = {"X-Applab-Env-Token": platform.row(admin_env.json()["id"])["internal_token"]}
+    create_prod(inside, headers)
+    users = {user["username"]: user["has_production"] for user in inside.get("/internal/users", headers=admin_headers).json()}
+    assert users["taro"] is True
+    assert users[ADMIN_USERNAME] is False
+
+
+# ---- 持ち主の変更（環境の中のコマンド専用の API） ----
+
+
+@pytest.fixture
+def admin_headers(platform):
+    admin = platform.admin()
+    admin.put("/api/connection-settings", json={"ai_mode": "subscription"})
+    environment_id = admin.post("/api/environments", json={"name": "admin-env"}).json()["id"]
+    return {"X-Applab-Env-Token": platform.row(environment_id)["internal_token"]}
+
+
+def transfer(inside, headers, owner="taro", name="dev-env", new_owner="jiro"):
+    return inside.post(f"/internal/users/{owner}/environments/{name}/transfer", headers=headers, json={"new_owner": new_owner})
+
+
+def test_持ち主の変更のエラーの全行(platform, inside, env, admin_headers):
+    _environment_id, taro_headers = env
+    assert_error(transfer(inside, taro_headers), 403, "この操作は管理者だけができます")
+    assert_error(transfer(inside, admin_headers, owner="nobody"), 404, "その利用者は登録されていません")
+    assert_error(transfer(inside, admin_headers, name="nothing"), 404, "その環境はありません")
+    assert_error(transfer(inside, admin_headers, new_owner="nobody"), 400, "その利用者は登録されていません")
+    jiro = platform.api_user("jiro")
+    assert_error(transfer(inside, admin_headers), 400, "新しい持ち主が接続設定にメールアドレスを登録していません")
+    jiro.put("/api/connection-settings", json={**GIT_SETTINGS, "git_user_email": "jiro@example.test"})
+    jiro.post("/api/environments", json={"name": "dev-env"})
+    assert_error(transfer(inside, admin_headers), 400, "新しい持ち主に同じ名前の環境があります")
+
+
+def test_持ち主の変更の上限と実行中の断りと成功(platform, inside, env, admin_headers):
+    environment_id, _taro_headers = env
+    jiro = platform.api_user("jiro")
+    jiro.put("/api/connection-settings", json={**GIT_SETTINGS, "git_user_email": "jiro@example.test"})
+    for name in ("j-one", "j-two", "j-three"):
+        assert jiro.post("/api/environments", json={"name": name}).status_code == 200
+    assert_error(transfer(inside, admin_headers), 400, "環境は 3 つまでです。不要な環境を削除してください")
+    platform.services.environments.delete_by_admin("jiro", "j-three")
+    platform.set_row(environment_id, busy_operation="stop")
+    assert_error(transfer(inside, admin_headers), 409, BUSY)
+    platform.set_row(environment_id, busy_operation=None)
+    result = transfer(inside, admin_headers)
+    assert result.status_code == 200, result.text
+    assert result.json()["owner"] == "jiro"
+    assert platform.mail.sent[-1][0] == "jiro@example.test"
+    assert platform.mail.sent[-1][1].endswith("持ち主になりました")

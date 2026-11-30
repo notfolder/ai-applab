@@ -58,6 +58,51 @@ def assert_error(response: Any, status: int, message: str, field: Any = "<見な
         assert body["field"] == field
 
 
+def make_archive(files: dict[str, str]) -> bytes:
+    """ファイルの名前と中身から tar のバイト列を作る（git archive の出力の代わり）。"""
+    import io
+    import tarfile
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as bundle:
+        for name, content in files.items():
+            data = content.encode("utf-8")
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            bundle.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+class FakeProbe:
+    """公開アプリへの接続の試しの代役。起動の確認と監視の答えを決めておける。"""
+
+    def __init__(self) -> None:
+        self.startup_answers: list[bool] = []
+        self.ok = True
+        self.calls: list[Any] = []
+
+    def wait_for_startup(self, targets: Sequence[tuple[str, int]], wait_seconds: float) -> bool:
+        self.calls.append(("startup", list(targets), wait_seconds))
+        return self.startup_answers.pop(0) if self.startup_answers else self.ok
+
+    async def probe_all(self, targets: Sequence[tuple[str, int]]) -> list[bool]:
+        self.calls.append(("probe", list(targets)))
+        return [self.ok for _ in targets]
+
+
+class FakeMail:
+    """メールの連携ライブラリの代役。送ったメールを覚える。"""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, str, str]] = []
+        self.error: Optional[Exception] = None
+
+    def send_message(self, to: str, subject: str, body: str) -> None:
+        if self.error is not None:
+            raise self.error
+        self.sent.append((to, subject, body))
+
+
 class FakeClock:
     """時計と待つ関数の代役。待つと、その秒数だけ時刻が進む。"""
 
@@ -113,6 +158,17 @@ class FakeDocker:
         self.unsaved_output = "clean"
         self.resources: dict[str, tuple[str, int]] = {}
         self.exec_to_file_hook: Optional[Callable[[str, list[str], str], ExecResult]] = None
+        self.git_answers: dict[str, Any] = {
+            "repository": True,
+            "commits": {"HEAD": COMMIT_A, "main": COMMIT_A, COMMIT_A: COMMIT_A, COMMIT_B: COMMIT_B},
+            "tree": [".env.example", "compose.yaml"],
+            "env_example": "",
+            "status": "",
+        }
+        self.compose_services = ["web"]
+        self.compose_exit = 0
+        self.compose_commands: list[list[str]] = []
+        self.archive = make_archive({"compose.yaml": "services: {}\n"})
 
     def _enter(self, method: str, *args: Any) -> None:
         self.calls.append((method, *args))
@@ -188,7 +244,7 @@ class FakeDocker:
         if self.exec_to_file_hook is not None:
             return self.exec_to_file_hook(name, command, path)
         with open(path, "wb") as handle:
-            handle.write(b"")
+            handle.write(self.archive)
         return ExecResult(0, "")
 
     def exec_in_container(
@@ -211,9 +267,36 @@ class FakeDocker:
             return self._samba(command, dict(environment or {}))
         if name not in self.containers:
             raise DockerError("コンテナがありません")
+        if command[0] == "git":
+            return self._git(command)
+        if "compose" in command:
+            if command[-2:] == ["config", "--services"]:
+                return ExecResult(0, "".join(service + "\n" for service in self.compose_services))
+            self.compose_commands.append(command)
+            return ExecResult(self.compose_exit, "")
         if command[0] == "cat":
             return ExecResult(0, self.docker_status + "\n")
         return ExecResult(0, self.unsaved_output + "\n")
+
+    def _git(self, command: list[str]) -> ExecResult:
+        """環境の中の git の代役。作業フォルダは Git リポジトリで、決めておいた答えを返す。"""
+        args = command[3:] if command[1:3] == ["-C", "/workspace"] else command[1:]
+        answers = self.git_answers
+        if args == ["rev-parse", "--is-inside-work-tree"]:
+            return ExecResult(0, "true\n") if answers["repository"] else ExecResult(128, "fatal: not a git repository\n")
+        if args == ["rev-parse", "--show-toplevel"]:
+            return ExecResult(0, "/workspace\n") if answers["repository"] else ExecResult(128, "")
+        if args[:4] == ["rev-parse", "--verify", "--quiet", "--end-of-options"]:
+            reference = args[4].removesuffix("^{commit}")
+            commit = answers["commits"].get(reference)
+            return ExecResult(0, commit + "\n") if commit else ExecResult(1, "")
+        if args[:2] == ["ls-tree", "--name-only"]:
+            return ExecResult(0, "".join(name + "\n" for name in answers["tree"]))
+        if args[:1] == ["show"]:
+            return ExecResult(0, answers["env_example"])
+        if args == ["status", "--porcelain"]:
+            return ExecResult(0, answers["status"])
+        return ExecResult(0, "")
 
     def _samba(self, command: list[str], environment: dict[str, str]) -> ExecResult:
         if command[:2] == ["net", "conf"]:
@@ -436,6 +519,8 @@ def make_settings(tmp_path: Any, **overrides: Any) -> Settings:
         "nas_password": NAS_PASSWORD,
         "nas_domain": "",
         "nas_app_folder": "apps",
+        "smtp_host": "mail.test",
+        "mail_from": "noreply@example.test",
         "announcements": ["12/5 はメンテナンスのため停止します"],
         "skill_sets": [
             {
@@ -462,6 +547,8 @@ class Platform:
         self.ui = FakeClaudecodeui()
         self.clock = FakeClock()
         self.spawner = Spawner()
+        self.probe = FakeProbe()
+        self.mail = FakeMail()
         self.services = self.rebuild()
         self._app: Any = None
         self._main_client: Optional[TestClient] = None
@@ -477,6 +564,9 @@ class Platform:
             spawn=self.spawner,
             sleep=self.clock.sleep,
             clock=self.clock,
+            probe=self.probe,
+            mail=self.mail,
+            retry_wait=0,
         )
         return self.services
 
@@ -601,6 +691,8 @@ __all__ = [
     "FakeClock",
     "FakeDocker",
     "FakeGit",
+    "FakeMail",
+    "FakeProbe",
     "FakeNas",
     "GitError",
     "NAS_PASSWORD",
@@ -614,5 +706,6 @@ __all__ = [
     "Spawner",
     "USER_PASSWORD",
     "assert_error",
+    "make_archive",
     "make_settings",
 ]
