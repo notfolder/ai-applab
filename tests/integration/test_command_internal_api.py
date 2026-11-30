@@ -1189,7 +1189,7 @@ def test_持ち主の変更のエラーの全行(platform, inside, env, admin_he
     assert_error(transfer(inside, admin_headers, name="nothing"), 404, "その環境はありません")
     assert_error(transfer(inside, admin_headers, new_owner="nobody"), 400, "その利用者は登録されていません")
     jiro = platform.api_user("jiro")
-    assert_error(transfer(inside, admin_headers), 400, "新しい持ち主が接続設定にメールアドレスを登録していません")
+    assert_error(transfer(inside, admin_headers), 400, "新しい持ち主が接続設定に Git の接続先とメールアドレスを登録していません")
     jiro.put("/api/connection-settings", json={**GIT_SETTINGS, "git_user_email": "jiro@example.test"})
     jiro.post("/api/environments", json={"name": "dev-env"})
     assert_error(transfer(inside, admin_headers), 400, "新しい持ち主に同じ名前の環境があります")

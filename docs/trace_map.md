@@ -320,9 +320,9 @@
 | `DS-FN-KEEP-GIT-CONNECTION-AND-ADDRESS` | `src/applab/services/connection_settings.py::ConnectionSettingsService.keep_git_connection_and_address` | 関数 |
 | `DS-MD-OWNER-TRANSFER-SERVICE` | `src/applab/services/owner_transfer.py` | 持ち主の変更 |
 | `DS-CL-OWNER-TRANSFER-SERVICE` | `src/applab/services/owner_transfer.py::OwnerTransferService` | クラス |
-| `DS-FN-TRANSFER-ENVIRONMENT-OWNER` | `src/applab/services/owner_transfer.py::OwnerTransferService.transfer_environment_owner` | 関数 |
-| `DS-FN-TRANSFER-ENVIRONMENT-OWNER` | `src/applab/services/owner_transfer.py::OwnerTransferService.transfer_by_names` | 関数（環境の中のコマンドから） |
-| `DS-FN-REMOVE-APPLAB-VARIABLES-FROM-DOTENV` | `src/applab/services/owner_transfer.py::OwnerTransferService.remove_applab_variables_from_dotenv` | 関数 |
+| `DS-FN-TRANSFER-ENVIRONMENT-OWNER-WITH-GIT-CHECK` | `src/applab/services/owner_transfer.py::OwnerTransferService.transfer_environment_owner` | 関数 |
+| `DS-FN-TRANSFER-ENVIRONMENT-OWNER-WITH-GIT-CHECK` | `src/applab/services/owner_transfer.py::OwnerTransferService.transfer_by_names` | 関数（環境の中のコマンドから） |
+| `DS-FN-REMOVE-APPLAB-VARIABLES-FROM-APP-FOLDER-DOTENV` | `src/applab/services/owner_transfer.py::OwnerTransferService.remove_applab_variables_from_dotenv` | 関数 |
 | `DS-FN-RESOLVE-TARGET-PRODUCTION` | `src/applab/services/settings_command.py::SettingsCommandService.resolve_target_production` | 関数 |
 | `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::create_production` | API の入口 |
 | `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::get_production` | API の入口 |

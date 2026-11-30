@@ -239,7 +239,7 @@ def test_持ち主の変更のエラーと成功(platform, taro, env, prod):
     assert_error(admin.post(f"/api/users/{taro_id}/environments/999/transfer", json={"username": "jiro"}), 404, "その環境はありません")
     assert_error(admin.post(url, json={"username": "nobody"}), 400, "その利用者は登録されていません")
     jiro = platform.api_user("jiro")
-    assert_error(admin.post(url, json={"username": "jiro"}), 400, "新しい持ち主が接続設定にメールアドレスを登録していません")
+    assert_error(admin.post(url, json={"username": "jiro"}), 400, "新しい持ち主が接続設定に Git の接続先とメールアドレスを登録していません")
     jiro.put("/api/connection-settings", json={**GIT_SETTINGS, "git_user_email": "jiro@example.test"})
     jiro.post("/api/environments", json={"name": "stock"})
     assert_error(admin.post(url, json={"username": "jiro"}), 400, "新しい持ち主に同じ名前の環境があります")
