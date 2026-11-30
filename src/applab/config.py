@@ -56,16 +56,21 @@ class Settings(BaseSettings):
     environment_cpus: float = Field(default=2, gt=0)
     max_published_apps_per_environment: int = Field(default=5, ge=0)
     default_permission_mode: str = "auto"
+    production_memory_default: int = Field(default=2, ge=1)
+    production_cpus_default: int = Field(default=1, ge=1)
+    production_memory_max: int = Field(default=4, ge=1)
+    production_cpus_max: int = Field(default=2, ge=1)
 
     # 環境変数（.env）
     public_host: str = "localhost"
     public_port: int = 8080
     app_port_start: int = 20000
-    app_port_end: int = 20099
+    app_port_end: int = 20999
     env_port_start: int = 21000
     env_port_end: int = 21299
     smb_port: int = 445
     env_subnet_base: str = "10.210.0.0/16"
+    prod_subnet_base: str = "10.211.0.0/16"
     tls_enabled: bool = False
     initial_admin_username: str = ""
     initial_admin_password: str = ""
@@ -75,15 +80,25 @@ class Settings(BaseSettings):
     nas_password: str = ""
     nas_domain: str = ""
     nas_app_folder: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    mail_from: str = ""
+    smtp_ca_file: str = ""
+    smtp_tls_verify: bool = True
 
     # コンテナの構成（compose.yaml が渡す）
     stack_name: str = "applab"
     environment_image: str = "applab-environment:latest"
+    production_image: str = "applab-production:latest"
     workspaces_volume: str = "applab-workspaces"
     env_state_volume: str = "applab-env-state"
+    prod_state_volume: str = "applab-prod-state"
     data_dir: str = "/data"
     workspaces_dir: str = "/volumes/workspaces"
     env_state_dir: str = "/volumes/env-state"
+    prod_state_dir: str = "/volumes/prod-state"
     common_skills_dir: str = "/app/common-skills"
     frontend_dir: str = "/app/frontend-dist"
     settings_file: str = "/config/settings.yaml"
@@ -93,6 +108,16 @@ class Settings(BaseSettings):
     def _empty_is_false(cls, value: object) -> object:
         return False if value in ("", None) else value
 
+    @field_validator("smtp_tls_verify", mode="before")
+    @classmethod
+    def _empty_is_true(cls, value: object) -> object:
+        return True if value in ("", None) else value
+
+    @field_validator("smtp_port", mode="before")
+    @classmethod
+    def _empty_port_is_default(cls, value: object) -> object:
+        return 587 if value in ("", None) else value
+
     @model_validator(mode="after")
     def _check(self) -> "Settings":
         names = [entry.name for entry in self.skill_sets]
@@ -101,6 +126,7 @@ class Settings(BaseSettings):
         if self.app_port_start > self.app_port_end or self.env_port_start > self.env_port_end:
             raise ValueError("ポートの範囲の指定が正しくありません")
         ipaddress.ip_network(self.env_subnet_base)
+        ipaddress.ip_network(self.prod_subnet_base)
         return self
 
     @classmethod
@@ -180,6 +206,21 @@ class Settings(BaseSettings):
         base = ipaddress.ip_network(self.env_subnet_base)
         return f"{base.network_address + index * 16}/28"
 
+    @property
+    def prod_subnet_count(self) -> int:
+        """本番環境専用のネットワークに割り当てられる区画（16 個ずつ）の数。"""
+        return max(0, int(ipaddress.ip_network(self.prod_subnet_base).num_addresses // 16))
+
+    def prod_subnet_for(self, index: int) -> str:
+        """区画の番号から、本番環境専用のネットワークのアドレスの範囲を作る。"""
+        base = ipaddress.ip_network(self.prod_subnet_base)
+        return f"{base.network_address + index * 16}/28"
+
+    @property
+    def mail_configured(self) -> bool:
+        """通知のメールを送るためのメールサーバーと送信元が設定されているかどうか。"""
+        return bool(self.smtp_host and self.mail_from)
+
     def container_name(self, role: str) -> str:
         """基盤のコンテナ（``caddy``、``applab``、``samba``）の名前。"""
         return f"{self.stack_name}-{role}"
@@ -195,3 +236,15 @@ class Settings(BaseSettings):
     def nas_volume(self, environment_id: int, mount_id: int) -> str:
         """NAS のマウントの保存領域の名前。"""
         return f"{self.stack_name}-nas-{environment_id}-{mount_id}"
+
+    def production_container(self, production_id: int) -> str:
+        """本番環境のコンテナの名前。"""
+        return f"{self.stack_name}-prod-{production_id}"
+
+    def production_network(self, production_id: int) -> str:
+        """本番環境専用のネットワークの名前。"""
+        return f"{self.stack_name}-prod-{production_id}-net"
+
+    def production_nas_volume(self, production_id: int, mount_id: int) -> str:
+        """本番環境の NAS のマウントの保存領域の名前。"""
+        return f"{self.stack_name}-prod-{production_id}-nas-{mount_id}"

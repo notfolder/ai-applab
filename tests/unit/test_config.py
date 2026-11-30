@@ -38,6 +38,17 @@ ENV_NAMES = (
     "NAS_APP_FOLDER",
     "ENV_SUBNET_BASE",
     "STACK_NAME",
+    "PROD_SUBNET_BASE",
+    "PRODUCTION_IMAGE",
+    "PROD_STATE_VOLUME",
+    "SMTP_HOST",
+    "SMTP_PORT",
+    "SMTP_USERNAME",
+    "SMTP_PASSWORD",
+    "MAIL_FROM",
+    "SMTP_CA_FILE",
+    "SMTP_TLS_VERIFY",
+    "PRODUCTION_MEMORY_MAX",
 )
 
 
@@ -215,3 +226,83 @@ def test_NASはホストと共有とアプリ用フォルダがそろって設�
     assert Settings(settings_file=missing).nas_configured is False
     assert Settings(settings_file=missing, nas_host="nas.test", nas_share="s", nas_app_folder="/").nas_configured is False
     assert Settings(settings_file=missing, nas_host="nas.test", nas_share="s", nas_app_folder="apps").nas_configured
+
+
+def test_本番環境とメールの項目の既定値(tmp_path):
+    settings = Settings.load(str(tmp_path / "none.yaml"))
+    assert (settings.production_memory_default, settings.production_cpus_default) == (2, 1)
+    assert (settings.production_memory_max, settings.production_cpus_max) == (4, 2)
+    assert (settings.app_port_start, settings.app_port_end) == (20000, 20999)
+    assert settings.prod_subnet_base == "10.211.0.0/16"
+    assert settings.production_image == "applab-production:latest"
+    assert settings.prod_state_volume == "applab-prod-state"
+    assert settings.smtp_host == ""
+    assert settings.smtp_port == 587
+    assert (settings.smtp_username, settings.smtp_password, settings.mail_from) == ("", "", "")
+    assert settings.smtp_ca_file == ""
+    assert settings.smtp_tls_verify is True
+    assert settings.mail_configured is False
+
+
+def test_本番環境の上限は設定ファイルから読む(tmp_path, monkeypatch):
+    path = tmp_path / "settings.yaml"
+    path.write_text(
+        "production_memory_default: 3\nproduction_cpus_default: 2\nproduction_memory_max: 8\nproduction_cpus_max: 4\n",
+        encoding="utf-8",
+    )
+    settings = Settings.load(str(path))
+    assert (settings.production_memory_default, settings.production_cpus_default) == (3, 2)
+    assert (settings.production_memory_max, settings.production_cpus_max) == (8, 4)
+    monkeypatch.setenv("PRODUCTION_MEMORY_MAX", "16")
+    assert Settings.load(str(path)).production_memory_max == 16
+
+
+def test_本番環境の上限は1以上(tmp_path):
+    with pytest.raises(ValidationError):
+        Settings(settings_file=str(tmp_path / "none.yaml"), production_memory_max=0)
+
+
+def test_本番環境とメールの項目を環境変数から読む(tmp_path, monkeypatch):
+    monkeypatch.setenv("PROD_SUBNET_BASE", "10.99.0.0/24")
+    monkeypatch.setenv("PRODUCTION_IMAGE", "lab-production:latest")
+    monkeypatch.setenv("PROD_STATE_VOLUME", "lab-prod-state")
+    monkeypatch.setenv("SMTP_HOST", "mail.test")
+    monkeypatch.setenv("SMTP_PORT", "1025")
+    monkeypatch.setenv("SMTP_USERNAME", "sender")
+    monkeypatch.setenv("SMTP_PASSWORD", "secret-value")
+    monkeypatch.setenv("MAIL_FROM", "applab@example.test")
+    monkeypatch.setenv("SMTP_CA_FILE", "/run/ca.pem")
+    settings = Settings.load(str(tmp_path / "none.yaml"))
+    assert settings.prod_subnet_base == "10.99.0.0/24"
+    assert settings.production_image == "lab-production:latest"
+    assert settings.prod_state_volume == "lab-prod-state"
+    assert (settings.smtp_host, settings.smtp_port) == ("mail.test", 1025)
+    assert (settings.smtp_username, settings.smtp_password) == ("sender", "secret-value")
+    assert settings.mail_from == "applab@example.test"
+    assert settings.smtp_ca_file == "/run/ca.pem"
+    assert settings.mail_configured is True
+    assert settings.prod_subnet_count == 16
+    assert settings.prod_subnet_for(1) == "10.99.0.16/28"
+
+
+@pytest.mark.parametrize("value,expected", [("false", False), ("False", False), ("0", False), ("true", True), ("", True)])
+def test_SMTP_TLS_VERIFYの読み取り(tmp_path, monkeypatch, value, expected):
+    monkeypatch.setenv("SMTP_TLS_VERIFY", value)
+    assert Settings.load(str(tmp_path / "none.yaml")).smtp_tls_verify is expected
+
+
+def test_SMTP_PORTが空なら既定の587(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMTP_PORT", "")
+    assert Settings.load(str(tmp_path / "none.yaml")).smtp_port == 587
+
+
+def test_本番環境のアドレスの範囲が正しくなければ断る(tmp_path):
+    with pytest.raises(ValueError):
+        Settings(settings_file=str(tmp_path / "none.yaml"), prod_subnet_base="not-a-network")
+
+
+def test_本番環境のコンテナとネットワークと保存領域の名前(tmp_path):
+    settings = Settings(settings_file=str(tmp_path / "none.yaml"), stack_name="lab")
+    assert settings.production_container(4) == "lab-prod-4"
+    assert settings.production_network(4) == "lab-prod-4-net"
+    assert settings.production_nas_volume(4, 2) == "lab-prod-4-nas-2"
