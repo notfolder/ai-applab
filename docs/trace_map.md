@@ -6,21 +6,21 @@
 |---|---|---|
 | `DS-MD-MAIN` | `src/applab/main.py` | 基盤の入口。API と画面の配信を組み立て、起動時の初期化と整合を呼ぶ |
 | `DS-MD-CONFIG` | `src/applab/config.py` | 設定の読み込み |
-| `DS-MD-DATABASE` | `src/applab/database.py` | DB への接続と、テーブルの作成 |
+| `DS-MD-DATABASE` | `src/applab/database.py` | DB への接続、テーブルの作成、旧い形の DB の移し替え（本番環境の参照、接続設定の制約、環境の最初の会話の列） |
 | `DS-MD-MODELS` | `src/applab/models.py` | データクラス |
 | `DS-MD-SECURITY` | `src/applab/security.py` | パスワード、ログインのクッキー、署名付きの証明書 |
 | `DS-MD-ERRORS` | `src/applab/errors.py` | 業務上のエラー |
 | `DS-MD-USER-SERVICE` | `src/applab/services/users.py` | 利用者の処理 |
-| `DS-MD-CONNECTION-SETTINGS-SERVICE` | `src/applab/services/connection_settings.py` | 接続設定の処理 |
+| `DS-MD-CONNECTION-SETTINGS-SERVICE` | `src/applab/services/connection_settings.py` | 接続設定の処理と、接続設定の Git の値の読み取り |
 | `DS-MD-ENVIRONMENT-SERVICE` | `src/applab/services/environments.py` | 環境の状態と操作 |
-| `DS-MD-ENVIRONMENT-PROVISIONER` | `src/applab/services/provisioner.py` | 環境の資源の用意と片付け、作業フォルダの用意と clone、プロジェクトの登録 |
+| `DS-MD-ENVIRONMENT-PROVISIONER` | `src/applab/services/provisioner.py` | 環境の資源の用意と片付け、作業フォルダの用意と clone、プロジェクトの登録、最初の会話の識別子の記録 |
 | `DS-MD-SKILL-SET-SERVICE` | `src/applab/services/skill_sets.py` | セットの処理 |
 | `DS-MD-SETTINGS-COMMAND-SERVICE` | `src/applab/services/settings_command.py` | 環境の中のコマンドからの依頼の処理 |
 | `DS-MD-UI-LANGUAGE` | `src/applab/services/ui_language.py` | 環境の画面の言語の決め方 |
 | `DS-MD-PUBLISHED-APP-SERVICE` | `src/applab/services/published_apps.py` | 公開アプリの処理 |
 | `DS-MD-SHARE-SERVICE` | `src/applab/services/shares.py` | SMB サーバーの操作 |
 | `DS-MD-NAS-MOUNT-SERVICE` | `src/applab/services/nas_mounts.py` | NAS のマウントの処理 |
-| `DS-MD-GATE-SERVICE` | `src/applab/services/gate.py` | 関門の判定 |
+| `DS-MD-GATE-SERVICE` | `src/applab/services/gate.py` | 関門の判定と、環境の画面に入るページの移り先の決定 |
 | `DS-MD-API-DEPENDENCIES` | `src/applab/api/dependencies.py` | API の共通の部品（ログインの確認、管理者の確認、送り元の確認、エラーの応答への変換） |
 | `DS-MD-AUTH-API` | `src/applab/api/auth.py` | 認証 API |
 | `DS-MD-USER-API` | `src/applab/api/users.py` | 利用者の管理 API |
@@ -29,11 +29,11 @@
 | `DS-MD-PUBLISHED-APP-API` | `src/applab/api/published_apps.py` | 公開アプリ API |
 | `DS-MD-SHARE-PERMISSION-API` | `src/applab/api/share_permissions.py` | 共有の権限 API |
 | `DS-MD-SIGNING-KEY-API` | `src/applab/api/signing_keys.py` | 署名を確かめる公開鍵の配布 API |
-| `DS-MD-GATE-API` | `src/applab/api/gate.py` | 関門の判定 API |
+| `DS-MD-GATE-API` | `src/applab/api/gate.py` | 関門の判定 API（入るためのページの移り先を含む） |
 | `DS-MD-COMMAND-INTERNAL-API` | `src/applab/api/internal.py` | 環境の中のコマンド専用の API |
 | `DS-MD-ADMIN-CLI` | `src/applab/cli.py` | 管理用のコマンド |
-| `DS-MD-APPLAB-TOOL` | `environment/tools/applab.py` | 環境の中の `applab` コマンドの入口。標準ライブラリだけで書く |
-| `DS-MD-APPLAB-SECRETS-TOOL` | `environment/tools/applab_secrets.py` | `applab` の秘密の読み取り（本体の作業ツリーの最上位の `.env`。本番の秘密を含む）。標準ライブラリだけで書く |
+| `DS-MD-APPLAB-TOOL` | `environment/tools/applab.py` | 環境の中の `applab` コマンドの入口。引数の読み取り、基盤への依頼、結果の出力。標準ライブラリだけで書く |
+| `DS-MD-APPLAB-SECRETS-TOOL` | `environment/tools/applab_secrets.py` | `applab` の秘密の読み取り（本体の作業ツリーの最上位の `.env`。必須の秘密と任意の秘密。本番の秘密を含む）。標準ライブラリだけで書く |
 | `DS-MD-DOCKER-CLIENT` | `external/docker/src/docker_client.py` | Docker の連携ライブラリ |
 | `DS-MD-CLAUDECODEUI-CLIENT` | `external/claudecodeui/src/claudecodeui_client.py` | claudecodeui の連携ライブラリ |
 | `DS-MD-GIT-REPOSITORY-CLIENT` | `external/skill-set-repository/src/git_repository_client.py` | セットのリポジトリの連携ライブラリ |
@@ -77,8 +77,8 @@
 | `DS-CL-GIT-REPOSITORY-CLIENT` | `external/skill-set-repository/src/git_repository_client.py::GitError` | 連携ライブラリの例外 |
 | `DS-CL-NAS-VOLUME-CLIENT` | `external/nas/src/nas_volume_client.py::NasError` | 連携ライブラリの例外 |
 | `DS-SC-USERS-TABLE` | `src/applab/models.py::User` | データクラス |
-| `DS-SC-CONNECTION-SETTINGS-TABLE` | `src/applab/models.py::ConnectionSettings` | データクラス |
-| `DS-SC-ENVIRONMENTS-TABLE-WITH-PROJECT-WARNING` | `src/applab/models.py::Environment` | データクラス |
+| `DS-SC-CONNECTION-SETTINGS-TABLE-WITH-OPTIONAL-TOKEN` | `src/applab/models.py::ConnectionSettings` | データクラス |
+| `DS-SC-ENVIRONMENTS-TABLE-WITH-FIRST-CONVERSATION` | `src/applab/models.py::Environment` | データクラス |
 | `DS-SC-PUBLISHED-APPS-TABLE-WITH-PRODUCTION` | `src/applab/models.py::PublishedApp` | データクラス |
 | `DS-SC-APP-VIEWERS-TABLE` | `src/applab/models.py::AppViewer` | データクラス |
 | `DS-SC-SHARE-PERMISSIONS-TABLE` | `src/applab/models.py::SharePermission` | データクラス |
@@ -92,7 +92,7 @@
 | `DS-FN-LOAD-OWNED-ENVIRONMENT` | `src/applab/services/environments.py::EnvironmentService.load_owned_environment` | 関数 |
 | `DS-FN-RECONCILE-ON-STARTUP` | `src/applab/services/environments.py::EnvironmentService.reconcile_on_startup` | 関数 |
 | `DS-FN-STOP-ENVIRONMENTS-OF-USER` | `src/applab/services/environments.py::EnvironmentService.stop_environments_of_user` | 関数 |
-| `DS-FN-RUN-PROVISIONING-WITH-REPOSITORY` | `src/applab/services/provisioner.py::EnvironmentProvisioner.run_provisioning` | 関数 |
+| `DS-FN-RUN-PROVISIONING-WITH-FIRST-CONVERSATION-RECORD` | `src/applab/services/provisioner.py::EnvironmentProvisioner.run_provisioning` | 関数 |
 | `DS-FN-PREPARE-APP-FOLDERS` | `src/applab/services/provisioner.py::EnvironmentProvisioner.prepare_app_folders` | 関数 |
 | `DS-FN-CLONE-REPOSITORY-INTO-APP-FOLDER` | `src/applab/services/provisioner.py::EnvironmentProvisioner.clone_repository` | 関数 |
 | `DS-FN-REGISTER-APP-FOLDER-PROJECT` | `src/applab/services/provisioner.py::EnvironmentProvisioner.register_project` | 関数 |
@@ -107,7 +107,7 @@
 | `DS-FN-RESOLVE-COMMAND-CALLER` | `src/applab/services/settings_command.py::SettingsCommandService.resolve_command_caller` | 関数 |
 | `DS-FN-RESOLVE-TARGET-ENVIRONMENT` | `src/applab/services/settings_command.py::SettingsCommandService.resolve_target_environment` | 関数 |
 | `DS-FN-REQUIRE-ADMIN-OWNER` | `src/applab/services/settings_command.py::SettingsCommandService.require_admin_owner` | 関数 |
-| `DS-FN-MERGE-CONNECTION-SETTINGS` | `src/applab/services/settings_command.py::SettingsCommandService.merge_connection_settings` | 関数 |
+| `DS-FN-MERGE-CONNECTION-SETTINGS-WITH-OPTIONAL-TOKEN` | `src/applab/services/settings_command.py::SettingsCommandService.merge_connection_settings` | 関数 |
 | `DS-FN-READ-DOTENV-SECRETS-FROM-APP-FOLDER` | `environment/tools/applab_secrets.py::read_dotenv_secrets` | 関数 |
 | `DS-SC-DOTENV-SECRETS-IN-APP-FOLDER` | `environment/tools/applab_secrets.py::parse_dotenv` | 秘密を書く `.env` の形式と変数の名前 |
 | `DS-FN-CHECK-SET-UPDATE` | `src/applab/services/skill_sets.py::SkillSetService.check_set_update` | 関数 |
@@ -172,9 +172,9 @@
 | `DS-IF-SHARE-PERMISSION-API` | `src/applab/api/share_permissions.py::set_share_permission` | API の入口 |
 | `DS-IF-SHARE-PERMISSION-API` | `src/applab/api/share_permissions.py::remove_share_permission` | API の入口 |
 | `DS-IF-SIGNING-KEY-API` | `src/applab/api/signing_keys.py::get_signing_keys` | API の入口 |
-| `DS-IF-GATE-API` | `src/applab/api/gate.py::gate_app` | API の入口 |
-| `DS-IF-GATE-API` | `src/applab/api/gate.py::gate_environment` | API の入口 |
-| `DS-IF-GATE-API` | `src/applab/api/gate.py::gate_environment_enter` | API の入口 |
+| `DS-IF-GATE-API-WITH-FIRST-CONVERSATION` | `src/applab/api/gate.py::gate_app` | API の入口 |
+| `DS-IF-GATE-API-WITH-FIRST-CONVERSATION` | `src/applab/api/gate.py::gate_environment` | API の入口 |
+| `DS-IF-GATE-API-WITH-FIRST-CONVERSATION` | `src/applab/api/gate.py::gate_environment_enter` | API の入口 |
 | `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::command_caller` | API の共通の部品（合言葉の確認） |
 | `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::get_self` | API の入口 |
 | `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::list_skill_sets` | API の入口 |
@@ -207,16 +207,16 @@
 | `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::enable_user` | API の入口 |
 | `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::reset_password` | API の入口 |
 | `DS-IF-ADMIN-CLI-WITH-TEST-MAIL` | `src/applab/cli.py::run` | 管理用のコマンド |
-| `DS-IF-SETTINGS-COMMAND-WITH-REPOSITORY` | `environment/tools/applab.py::main` | 環境の中のコマンド |
-| `DS-IF-SETTINGS-COMMAND-WITH-REPOSITORY` | `environment/tools/applab.py::call_platform` | 環境の中のコマンド専用の API の呼び出し |
+| `DS-IF-SETTINGS-COMMAND-WITH-OPTIONAL-GIT-TOKEN` | `environment/tools/applab.py::main` | 環境の中のコマンド |
+| `DS-IF-SETTINGS-COMMAND-WITH-OPTIONAL-GIT-TOKEN` | `environment/tools/applab.py::call_platform` | 環境の中のコマンド専用の API の呼び出し |
 | `DS-IF-LOGIN-SCREEN` | `frontend/src/views/LoginView.vue::LoginView` | 画面 |
 | `DS-IF-ENVIRONMENT-LIST-SCREEN-WITH-PRODUCTION` | `frontend/src/views/EnvironmentListView.vue::EnvironmentListView` | 画面 |
 | `DS-IF-ENVIRONMENT-CREATE-SCREEN-WITH-REPOSITORY` | `frontend/src/views/EnvironmentCreateView.vue::EnvironmentCreateView` | 画面 |
 | `DS-IF-ENVIRONMENT-DETAIL-SCREEN-WITH-PROJECT-WARNING` | `frontend/src/views/EnvironmentDetailView.vue::EnvironmentDetailView` | 画面 |
-| `DS-IF-PERSONAL-SETTINGS-SCREEN-WITH-NOTIFICATION-ADDRESS` | `frontend/src/views/PersonalSettingsView.vue::PersonalSettingsView` | 画面 |
+| `DS-IF-PERSONAL-SETTINGS-SCREEN-WITH-OPTIONAL-GIT-TOKEN` | `frontend/src/views/PersonalSettingsView.vue::PersonalSettingsView` | 画面 |
 | `DS-IF-USER-ADMIN-SCREEN-WITH-OWNER-TRANSFER` | `frontend/src/views/UserAdminView.vue::UserAdminView` | 画面 |
 | `DS-TS-USER-ADMINISTRATION-E2E` | `e2e/test_users_and_settings.py::test_user_administration` | E2E テスト |
-| `DS-TS-CONNECTION-SETTINGS-E2E` | `e2e/test_users_and_settings.py::test_connection_settings` | E2E テスト |
+| `DS-TS-CONNECTION-SETTINGS-WITH-OPTIONAL-GIT-TOKEN-E2E` | `e2e/test_users_and_settings.py::test_connection_settings` | E2E テスト |
 | `DS-TS-ADMIN-CLEANUP-CLI-E2E` | `e2e/test_users_and_settings.py::test_admin_cleanup_cli` | E2E テスト |
 | `DS-TS-ENVIRONMENT-CREATION-WITH-SET-HOME-ONLY-E2E` | `e2e/test_environments.py::test_environment_creation_with_set` | E2E テスト |
 | `DS-TS-ANNOUNCEMENTS-AND-SET-UPDATE-E2E` | `e2e/test_environments.py::test_announcements_and_set_update` | E2E テスト |
@@ -230,7 +230,7 @@
 | `DS-TS-APP-PUBLISHING-BY-COMMAND-E2E` | `e2e/test_settings_command.py::test_app_publishing_by_command` | E2E テスト |
 | `DS-TS-ENVIRONMENT-OPERATIONS-BY-COMMAND-E2E` | `e2e/test_settings_command.py::test_environment_operations_by_command` | E2E テスト |
 | `DS-TS-SECRETS-FROM-DOTENV-E2E` | `e2e/test_settings_command.py::test_secrets_from_dotenv` | E2E テスト |
-| `DS-TS-MISSING-DOTENV-VARIABLE-E2E` | `e2e/test_settings_command.py::test_missing_dotenv_variable` | E2E テスト |
+| `DS-TS-MISSING-DOTENV-AI-KEY-E2E` | `e2e/test_settings_command.py::test_missing_dotenv_variable` | E2E テスト |
 | `DS-TS-USER-ADMINISTRATION-BY-COMMAND-E2E` | `e2e/test_settings_command.py::test_user_administration_by_command` | E2E テスト |
 | `DS-TS-COMMON-SKILLS-GUIDE-SETTINGS-WITH-APP-FOLDER-E2E` | `e2e/test_settings_command.py::test_common_skills_guide_settings` | E2E テスト |
 | `DS-TS-UI-LANGUAGE-FROM-BROWSER-E2E` | `e2e/test_settings_command.py::test_ui_language_from_browser` | E2E テスト |
@@ -284,8 +284,8 @@
 | `DS-SC-PRODUCTION-STORAGE` | `src/applab/services/production_provisioner.py::ProductionProvisioner.prepare_storage` | 本番環境のデータの置き場所（保存領域の中のフォルダの構成） |
 | `DS-MD-PRODUCTION-SERVICE` | `src/applab/services/production.py` | 本番環境の状態と操作 |
 | `DS-CL-PRODUCTION-SERVICE` | `src/applab/services/production.py::ProductionService` | クラス |
-| `DS-FN-CREATE-PRODUCTION-AFTER-PUSH-CHECK` | `src/applab/services/production.py::ProductionService.create_production` | 関数 |
-| `DS-FN-RELEASE-PRODUCTION-FROM-DEFAULT-BRANCH` | `src/applab/services/production.py::ProductionService.release_production` | 関数 |
+| `DS-FN-CREATE-PRODUCTION-WITH-OPTIONAL-GIT-TOKEN` | `src/applab/services/production.py::ProductionService.create_production` | 関数 |
+| `DS-FN-RELEASE-PRODUCTION-WITH-EFFECTIVE-GIT-HOST` | `src/applab/services/production.py::ProductionService.release_production` | 関数 |
 | `DS-FN-ROLLBACK-PRODUCTION` | `src/applab/services/production.py::ProductionService.rollback_production` | 関数 |
 | `DS-FN-RUN-PRODUCTION-CHANGE` | `src/applab/services/production.py::ProductionService.set_dotenv_item` | 関数（本番の .env の変更） |
 | `DS-FN-RUN-PRODUCTION-CHANGE` | `src/applab/services/production.py::ProductionService.delete_dotenv_item` | 関数（本番の .env の削除） |
@@ -407,4 +407,12 @@
 | `DS-TS-APP-FOLDER-PERMISSIONS-E2E` | `e2e/test_app_folder.py::test_app_folder_permissions` | E2E テスト |
 | `DS-TS-COMMON-SKILLS-GUIDE-APP-FOLDER-E2E` | `e2e/test_app_folder.py::test_common_skills_guide_app_folder` | E2E テスト |
 | `DS-TS-PUSH-REQUIRED-FOR-PRODUCTION-E2E` | `e2e/test_production.py::test_push_required_for_production` | E2E テスト |
-| `DS-TS-E2E-APP-GIT-SERVER` | `e2e/test_production.py::test_push_required_for_production` | E2E のアプリのリポジトリを置く Git サーバー（app-git）に push と取り込みを行い、止めて接続できないことを確かめるテスト |
+| `DS-TS-E2E-APP-GIT-SERVER-WITH-PUBLIC-REPOSITORIES` | `e2e/test_production.py::test_push_required_for_production` | E2E のアプリのリポジトリを置く Git サーバー（app-git）に push と取り込みを行い、止めて接続できないことを確かめるテスト |
+| `DS-TS-E2E-APP-GIT-SERVER-WITH-PUBLIC-REPOSITORIES` | `e2e/test_settings_command.py::test_git_settings_without_token` | E2E の Git サーバーの認証なしのリポジトリ（public-）に、トークンなしで clone と push を行うテスト |
+| `DS-FN-READ-GIT-CONNECTION` | `src/applab/services/connection_settings.py::read_git_connection` | 関数 |
+| `DS-FN-VALIDATE-GIT-CONNECTION` | `src/applab/services/connection_settings.py::ConnectionSettingsService.validate_git_connection` | 関数 |
+| `DS-FN-READ-OPTIONAL-DOTENV-SECRET` | `environment/tools/applab_secrets.py::read_optional_dotenv_secret` | 関数 |
+| `DS-FN-PREPARE-ENVIRONMENT-ENTER-PAGE` | `src/applab/services/gate.py::GateService.prepare_enter_page` | 関数 |
+| `DS-IF-CCUI-CONVERSATION-PAGE-PATH` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.conversation_page_path` | 連携ライブラリの関数（会話の画面の場所。通信しない） |
+| `DS-TS-GIT-SETTINGS-WITHOUT-TOKEN-E2E` | `e2e/test_settings_command.py::test_git_settings_without_token` | E2E テスト |
+| `DS-TS-OPEN-FIRST-CONVERSATION-E2E` | `e2e/test_environments.py::test_open_first_conversation` | E2E テスト |
