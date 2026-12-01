@@ -145,3 +145,161 @@ def test_本番環境があるあいだはメールアドレスを消せない(p
     with pytest.raises(DomainError) as caught:
         service.save(owner, {**GIT, "git_user_email": ""})
     assert caught.value.field == "git_user_email"
+
+
+# ---- 接続設定の Git の値の読み取り ----
+
+
+def row_of(**values):
+    return ConnectionSettings(user_id=1, ai_mode="subscription", **values)
+
+
+def test_Gitの値の読み取りは行が無ければすべて空():
+    from applab.services.connection_settings import read_git_connection
+
+    assert read_git_connection(None) == {"kind": "", "host": "", "token": "", "user_name": "", "user_email": ""}
+
+
+def test_Gitの値の読み取りは種類が空ならすべて空():
+    from applab.services.connection_settings import read_git_connection
+
+    assert read_git_connection(row_of()) == {"kind": "", "host": "", "token": "", "user_name": "", "user_email": ""}
+
+
+def test_Gitの値の読み取りは種類がGitHubなら行のホスト名にかかわらずgithub_com():
+    from applab.services.connection_settings import read_git_connection
+
+    row = row_of(git_kind="github", git_host="git.example.test", git_token="t-1", git_user_name="n", git_user_email="a@b.test")
+    assert read_git_connection(row) == {
+        "kind": "github",
+        "host": "github.com",
+        "token": "t-1",
+        "user_name": "n",
+        "user_email": "a@b.test",
+    }
+
+
+def test_Gitの値の読み取りは種類がGitLabなら行の値():
+    from applab.services.connection_settings import read_git_connection
+
+    row = row_of(git_kind="gitlab", git_host="gitlab.example.test", git_token="t-2", git_user_name="n", git_user_email="a@b.test")
+    assert read_git_connection(row)["host"] == "gitlab.example.test"
+    assert read_git_connection(row)["token"] == "t-2"
+
+
+def test_Gitの値の読み取りはトークンが無ければ空():
+    from applab.services.connection_settings import read_git_connection
+
+    row = row_of(git_kind="gitlab", git_host="gitlab.example.test", git_user_name="n", git_user_email="a@b.test")
+    assert read_git_connection(row)["token"] == ""
+
+
+# ---- 接続設定の Git の部分の検証 ----
+
+validate = ConnectionSettingsService.validate_git_connection
+GITLAB = {
+    "git_kind": "gitlab",
+    "git_host": "gitlab.example.test",
+    "git_token": "",
+    "git_user_name": "太郎",
+    "git_user_email": "taro@example.test",
+}
+CLEAR = "アクセストークンを消すときは、新しいアクセストークンを入れないでください"
+
+
+def test_Gitの部分の検証は種類が空ならすべて空にする():
+    stored_row = row_of(git_kind="gitlab", git_host="h.test", git_token="t", git_user_name="n", git_user_email="a@b.test")
+    assert validate({"git_kind": "", "git_token": "x", "clear_git_token": True}, stored_row) == {
+        "git_kind": None,
+        "git_host": None,
+        "git_token": None,
+        "git_user_name": None,
+        "git_user_email": None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("change", "message", "field"),
+    [
+        # 上から順に確かめ、最初に当たったもので断る
+        ({"git_kind": "svn", "git_host": "", "git_user_email": "bad"}, "Git の種類は GitLab か GitHub を選んでください", "git_kind"),
+        ({"git_host": "", "git_token": "t", "clear_git_token": True}, "Git のホスト名を入力してください", "git_host"),
+        ({"git_token": "t" * 501, "clear_git_token": True, "git_user_name": ""}, CLEAR, "git_token"),
+        ({"git_token": "t" * 501, "git_user_name": ""}, "アクセストークンは 1〜500 文字で入力してください", "git_token"),
+        ({"git_user_name": "", "git_user_email": "bad"}, "名前は 1〜50 文字で入力してください", "git_user_name"),
+        ({"git_user_email": "bad"}, "メールアドレスの形式が正しくありません", "git_user_email"),
+    ],
+)
+def test_Gitの部分の検証の順と文言(change, message, field):
+    with pytest.raises(DomainError) as caught:
+        validate({**GITLAB, **change}, None)
+    assert (caught.value.status, caught.value.message, caught.value.field) == (400, message, field)
+
+
+def test_GitHubなら送られたホスト名を使わずgithub_comにする():
+    result = validate({**GITLAB, "git_kind": "github", "git_host": "anything.example.test"}, None)
+    assert result["git_host"] == "github.com"
+    assert validate({**GITLAB, "git_kind": "github", "git_host": ""}, None)["git_host"] == "github.com"
+
+
+def test_トークンが空なら登録済みを残し_登録済みが無ければトークンなし():
+    stored_row = row_of(git_kind="gitlab", git_host="h.test", git_token="old-token", git_user_name="n", git_user_email="a@b.test")
+    assert validate(GITLAB, stored_row)["git_token"] == "old-token"
+    assert validate(GITLAB, None)["git_token"] is None
+    assert validate({**GITLAB, "git_token": "new-token"}, stored_row)["git_token"] == "new-token"
+    # 種類を変えても、トークンが空なら登録済みを残す
+    assert validate({**GITLAB, "git_kind": "github"}, stored_row)["git_token"] == "old-token"
+
+
+def test_消す指定なら登録済みのトークンを消す():
+    stored_row = row_of(git_kind="gitlab", git_host="h.test", git_token="old-token", git_user_name="n", git_user_email="a@b.test")
+    assert validate({**GITLAB, "clear_git_token": True}, stored_row)["git_token"] is None
+
+
+def test_トークンが無い接続設定を保存でき_取得の伏せ字は空(platform, user_id):
+    service = platform.services.connection_settings
+    view = service.save(user_id, {"ai_mode": "subscription", **GITLAB})
+    assert view["git_token_masked"] == ""
+    assert stored(platform, user_id)["git_token"] is None
+    assert service.get(user_id)["git_token_masked"] == ""
+
+
+def test_消す指定と新しいトークンを同時に受けたら断り_接続設定は変わらない(platform, user_id):
+    service = platform.services.connection_settings
+    service.save(user_id, {"ai_mode": "subscription", **GITLAB, "git_token": "token-0001"})
+    before = stored(platform, user_id)
+    with pytest.raises(DomainError) as caught:
+        service.save(
+            user_id,
+            {"ai_mode": "subscription", **GITLAB, "git_host": "other.test", "git_token": "token-0002", "clear_git_token": True},
+        )
+    assert (caught.value.message, caught.value.field) == (CLEAR, "git_token")
+    assert stored(platform, user_id) == before
+
+
+def test_GitHubの接続設定は保存でgithub_comを書き_取得もgithub_comを返す(platform, user_id):
+    service = platform.services.connection_settings
+    view = service.save(user_id, {"ai_mode": "subscription", **GITLAB, "git_kind": "github", "git_host": "x.test"})
+    assert view["git_host"] == "github.com"
+    assert stored(platform, user_id)["git_host"] == "github.com"
+    # 旧い行に別のホスト名が残っていても、取得では github.com を返す
+    with session_scope(platform.services.sessions) as db:
+        db.get(ConnectionSettings, user_id).git_host = "git.example.test"
+    assert service.get(user_id)["git_host"] == "github.com"
+
+
+def test_本番環境があってもトークンだけを消す保存は通り_種類を空にする保存は断る(platform):
+    from applab.models import ProductionEnvironment
+
+    owner = platform.add_user("taro")
+    service = platform.services.connection_settings
+    service.save(owner, GIT)
+    environment_id = platform.create_environment(owner)
+    with session_scope(platform.services.sessions) as db:
+        db.add(ProductionEnvironment(environment_id=environment_id, state="running", memory_gb=2, cpus=1, subnet_index=0))
+    view = service.save(owner, {**GIT, "git_token": "", "clear_git_token": True})
+    assert view["git_token_masked"] == ""
+    assert stored(platform, owner)["git_token"] is None
+    with pytest.raises(DomainError) as caught:
+        service.save(owner, {**GIT, "git_kind": ""})
+    assert caught.value.message == "本番環境があるあいだは、Git の接続先とメールアドレスを消せません"
