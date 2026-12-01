@@ -16,7 +16,9 @@ claudecodeui（Claude Code をブラウザから使う画面）を社内展開�
 - **E2E の real モードは NAS の検証用フォルダに書き込む。** 実行の前に内容を示して承認を得る。セットのリポジトリはこの Mac の中の Git サーバー（コンテナ `applab-set-repo`）、AI は Ollama を使う（`README.md` の「テストの実行方法」）。
 - **Ollama のモデルは外付け SSD（`/Volumes/SSD/ollama/models`）に置く。**
 - **E2E のテストを直したら、落ちた 1 本を単独で数回実行して安定を確かめてから、全件を実行する。** 全件は 1 回 15〜25 分かかる。
-- **1 つの環境 = 1 つのアプリ（依頼者の強い要件）。** 作業フォルダ `/workspace/<環境の名前>` そのものをアプリの Git リポジトリにする。`/workspace` の直下は利用者が書けず、書けるのは作業フォルダと `/workspace/<環境の名前>-worktrees`（claudecodeui の worktree の置き場所）だけ（claudecodeui の worktree と合わせるため。GitHub issue #5 で実装した）。
+- **1 つの環境 = 1 つのアプリ（依頼者の強い要件）。** 作業フォルダ `/workspace/<環境の名前>` そのものをアプリの Git リポジトリにする。`/workspace` の直下は利用者が書けず、書けるのは作業フォルダと `/workspace/<環境の名前>-worktrees`（claudecodeui の worktree の置き場所）だけ。
+- **要件は、作るもののコストを度外視して、どうあるべきかで検討する。** 最小案は、あるべき姿を決めたあとの作り方の選択で使う。
+- **本番環境の作成とリリースは、リモートの既定のブランチに push 済みのときだけ。** E2E でリリースを扱うテストは、E2E の Git サーバー（compose のサービス `app-git`）に push してから行う。
 - **E2E のあとで `check.sh --strict` が全件「要再実行」になったら、`e2e/.pytest_cache/` を消してから測り直す。**
 - **リポジトリは公開。** `.history/` を含めてコミットの前に、`.env` の値、限定共有の URL、個人情報が無いかを確かめる。
 - **開発用の基盤は有線 LAN に公開している。** `.env` の `PUBLIC_HOST` の名前の URL で開く（IP アドレスの URL では操作が断られる）。
