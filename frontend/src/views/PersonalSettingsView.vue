@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 個人設定画面。接続設定（AI と Git）の登録と、自分のパスワードの変更。
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 
 import {
   changePassword,
@@ -40,6 +40,19 @@ const form = reactive<ConnectionSettingsInput>({
 })
 const aiKeyMasked = ref('')
 const gitTokenMasked = ref('')
+/** 「登録済みのアクセストークンを消す」のチェック。 */
+const clearGitToken = ref(false)
+/** GitHub のホスト名（入力させず、この値に決まる）。 */
+const GITHUB_HOST = 'github.com'
+
+/** 種類が GitLab か GitHub か（Git を使うか）。 */
+const usesGit = computed(() => form.git_kind === 'gitlab' || form.git_kind === 'github')
+/** 「登録済みのアクセストークンを消す」を出すか（Git を使い、登録済みのトークンがあるとき）。 */
+const showClearToken = computed(() => usesGit.value && gitTokenMasked.value !== '')
+/** トークンが無いときの説明を出すか。 */
+const showTokenMissing = computed(
+  () => usesGit.value && ((gitTokenMasked.value === '' && form.git_token === '') || clearGitToken.value),
+)
 const settingsError = ref<ShownError | null>(null)
 const settingsSaved = ref(false)
 const saving = ref(false)
@@ -51,12 +64,14 @@ function apply(settings: ConnectionSettings): void {
   form.ai_key = ''
   form.ai_model = settings.ai_model
   form.git_kind = settings.git_kind
-  form.git_host = settings.git_host
+  // GitHub のホスト名は github.com に決まるので、入力欄（GitLab のときだけ出す）には入れない
+  form.git_host = settings.git_kind === 'gitlab' ? settings.git_host : ''
   form.git_token = ''
   form.git_user_name = settings.git_user_name
   form.git_user_email = settings.git_user_email
   aiKeyMasked.value = settings.ai_key_masked
   gitTokenMasked.value = settings.git_token_masked
+  clearGitToken.value = false
 }
 
 /** その入力欄の下に出すエラー。 */
@@ -89,7 +104,14 @@ async function onSave(): Promise<void> {
   settingsError.value = null
   settingsSaved.value = false
   try {
-    apply(await saveConnectionSettings({ ...form }))
+    // ホスト名は GitLab のときだけ送る。トークンは入力欄の値をそのまま送り、消す指定はチェックの値を送る
+    apply(
+      await saveConnectionSettings({
+        ...form,
+        git_host: form.git_kind === 'gitlab' ? form.git_host : '',
+        clear_git_token: showClearToken.value && clearGitToken.value,
+      }),
+    )
     settingsSaved.value = true
   } catch (error) {
     settingsError.value = shownError(error)
@@ -243,7 +265,7 @@ onMounted(() => void load())
             </div>
           </div>
 
-          <div class="form-field">
+          <div v-if="form.git_kind === 'gitlab'" class="form-field">
             <label for="settings-git-host">ホスト名</label>
             <input
               id="settings-git-host"
@@ -257,50 +279,70 @@ onMounted(() => void load())
               {{ fieldError('git_host') }}
             </div>
           </div>
-
-          <div class="form-field">
-            <label for="settings-git-token">アクセストークン（空のまま保存すると登録済みの値を変えません）</label>
-            <input
-              id="settings-git-token"
-              v-model="form.git_token"
-              class="text-input"
-              type="password"
-              autocomplete="new-password"
-              data-testid="settings-git-token"
-            />
-            <div v-if="gitTokenMasked" class="muted" data-testid="settings-git-token-masked">
-              登録済み: {{ gitTokenMasked }}
-            </div>
-            <div v-if="fieldError('git_token')" class="field-error" data-testid="settings-error-git_token">
-              {{ fieldError('git_token') }}
+          <div v-else-if="form.git_kind === 'github'" class="form-field" data-testid="settings-git-host-fixed">
+            ホスト名: {{ GITHUB_HOST }}
+            <div v-if="fieldError('git_host')" class="field-error" data-testid="settings-error-git_host">
+              {{ fieldError('git_host') }}
             </div>
           </div>
 
-          <div class="form-field">
-            <label for="settings-git-user-name">名前（コミットに記録する名前）</label>
-            <input
-              id="settings-git-user-name"
-              v-model="form.git_user_name"
-              class="text-input"
-              type="text"
-              autocomplete="off"
-              data-testid="settings-git-user-name"
-            />
-            <div v-if="fieldError('git_user_name')" class="field-error" data-testid="settings-error-git_user_name">
-              {{ fieldError('git_user_name') }}
+          <template v-if="usesGit">
+            <div class="form-field">
+              <label for="settings-git-token">アクセストークン（任意）</label>
+              <input
+                id="settings-git-token"
+                v-model="form.git_token"
+                class="text-input"
+                type="password"
+                autocomplete="new-password"
+                data-testid="settings-git-token"
+              />
+              <span v-if="gitTokenMasked" class="muted" data-testid="settings-git-token-masked">
+                （登録済み {{ gitTokenMasked }}）
+              </span>
+              <div v-if="showTokenMissing" class="muted" data-testid="settings-git-token-missing">
+                アクセストークンが無いと、非公開のリポジトリの読み書きと、gh / glab でのリポジトリやプルリクエストの作成ができません
+              </div>
+              <div v-if="fieldError('git_token')" class="field-error" data-testid="settings-error-git_token">
+                {{ fieldError('git_token') }}
+              </div>
             </div>
-          </div>
 
-          <div class="form-field">
-            <label for="settings-git-user-email">メールアドレス（コミットに記録するメールアドレス）</label>
-            <input
-              id="settings-git-user-email"
-              v-model="form.git_user_email"
-              class="text-input"
-              type="text"
-              autocomplete="off"
-              data-testid="settings-git-user-email"
-            />
+            <div v-if="showClearToken" class="form-field">
+              <label class="choice">
+                <input v-model="clearGitToken" type="checkbox" data-testid="settings-git-clear-token" />
+                <span>登録済みのアクセストークンを消す</span>
+              </label>
+            </div>
+
+            <div class="form-field">
+              <label for="settings-git-user-name">名前（コミットに記録する名前）</label>
+              <input
+                id="settings-git-user-name"
+                v-model="form.git_user_name"
+                class="text-input"
+                type="text"
+                autocomplete="off"
+                data-testid="settings-git-user-name"
+              />
+              <div v-if="fieldError('git_user_name')" class="field-error" data-testid="settings-error-git_user_name">
+                {{ fieldError('git_user_name') }}
+              </div>
+            </div>
+          </template>
+
+          <div v-if="usesGit || fieldError('git_user_email')" class="form-field">
+            <template v-if="usesGit">
+              <label for="settings-git-user-email">メールアドレス（コミットに記録するメールアドレス）</label>
+              <input
+                id="settings-git-user-email"
+                v-model="form.git_user_email"
+                class="text-input"
+                type="text"
+                autocomplete="off"
+                data-testid="settings-git-user-email"
+              />
+            </template>
             <div class="muted" data-testid="settings-email-notice">通知のメールの宛先にもなります</div>
             <div v-if="fieldError('git_user_email')" class="field-error" data-testid="settings-error-git_user_email">
               {{ fieldError('git_user_email') }}
