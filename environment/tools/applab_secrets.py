@@ -87,6 +87,25 @@ def _main_worktree_root(cwd: str) -> Optional[str]:
     return top.stdout.strip()
 
 
+def _read_dotenv_values(root: str) -> dict[str, str]:
+    """最上位のフォルダの ``.env`` が Git の管理から外れていることを確かめてから、中身を読む。
+
+    Args:
+        root: 本体の作業ツリーの最上位のフォルダ（``.env`` があることは呼ぶ側が確かめる）。
+
+    Returns:
+        変数の名前と値。
+
+    Raises:
+        RuntimeError: ``.env`` が Git の管理から外れていないとき。
+    """
+    ignored = _git(["check-ignore", "-q", DOTENV_FILE], root)
+    if ignored is None or ignored.returncode != 0:
+        raise RuntimeError(NOT_IGNORED)
+    with open(os.path.join(root, DOTENV_FILE), encoding="utf-8") as handle:
+        return parse_dotenv(handle.read())
+
+
 def read_dotenv_secrets(names: Sequence[str], cwd: Optional[str] = None) -> dict[str, str]:
     """Git リポジトリの本体の作業ツリーの最上位の ``.env`` から、操作に要る秘密を読む。
 
@@ -112,19 +131,45 @@ def read_dotenv_secrets(names: Sequence[str], cwd: Optional[str] = None) -> dict
     root = _main_worktree_root(folder)
     if root is None:
         raise RuntimeError(NOT_IN_REPOSITORY)
-    path = os.path.join(root, DOTENV_FILE)
-    if not os.path.isfile(path):
+    if not os.path.isfile(os.path.join(root, DOTENV_FILE)):
         raise RuntimeError(NO_DOTENV)
-    ignored = _git(["check-ignore", "-q", DOTENV_FILE], root)
-    if ignored is None or ignored.returncode != 0:
-        raise RuntimeError(NOT_IGNORED)
-    with open(path, encoding="utf-8") as handle:
-        values = parse_dotenv(handle.read())
+    values = _read_dotenv_values(root)
     ordered = [name for name in SECRET_NAMES if name in names] + [name for name in names if name not in SECRET_NAMES]
     for name in ordered:
         if not values.get(name):
             raise RuntimeError(MISSING_VARIABLE.format(name=name))
     return {name: values[name] for name in names}
+
+
+def read_optional_dotenv_secret(name: str, cwd: Optional[str] = None) -> Optional[str]:
+    """任意の秘密を、Git リポジトリの本体の作業ツリーの最上位の ``.env`` から読む。
+
+    次の順に確かめる。読めないときも断らずに None を返す。ただし ``.env`` があるのに Git の管理から外れて
+    いなければ、必須の秘密の読み取りと同じ文言の ``RuntimeError`` を出す。
+
+    1. 実行したフォルダが Git リポジトリの中にある。外なら None
+    2. 最上位のフォルダに ``.env`` がある。無ければ None
+    3. ``.env`` が Git の管理から外れている。外れていなければ断る
+    4. 変数があり、値が空でない。無いか空なら None
+
+    Args:
+        name: 変数の名前。
+        cwd: コマンドを実行したフォルダ。省けば今のフォルダ。
+
+    Returns:
+        秘密の値。無ければ None。
+
+    Raises:
+        RuntimeError: ``.env`` が Git の管理から外れていないとき。
+    """
+    folder = cwd or os.getcwd()
+    root = _main_worktree_root(folder)
+    if root is None:
+        return None
+    if not os.path.isfile(os.path.join(root, DOTENV_FILE)):
+        return None
+    value = _read_dotenv_values(root).get(name)
+    return value or None
 
 
 def production_secret_name(item_name: str) -> str:

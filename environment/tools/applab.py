@@ -54,7 +54,8 @@ USAGE = """使い方:
   applab settings show
   applab settings ai --mode endpoint --url <URL> [--model <モデル名>]
   applab settings ai --mode subscription
-  applab settings git --kind gitlab|github --host <ホスト名> --name <名前> --email <メールアドレス>
+  applab settings git --kind gitlab --host <ホスト名> --name <名前> --email <メールアドレス> [--clear-token]
+  applab settings git --kind github --name <名前> --email <メールアドレス> [--clear-token]
   applab settings git --kind none
   applab password
   applab user list
@@ -106,7 +107,7 @@ VALUE_OPTIONS = (
     "--memory",
     "--cpus",
 )
-FLAG_OPTIONS = ("--yes", "--read-only", "--admin", "--prod")
+FLAG_OPTIONS = ("--yes", "--read-only", "--admin", "--prod", "--clear-token")
 
 VISIBILITY_LABELS = {"all": "登録者全員", "specified": "指定した人だけ"}
 PERMISSION_LABELS = {"read": "読み取りだけ", "write": "読み書き"}
@@ -640,18 +641,20 @@ def _settings(action: str, positional: list[str], options: dict[str, Any], out: 
         print(SETTINGS_CHANGED, file=out)
         return 0
     if action == "git":
-        _expect(positional, options, 0, ("--kind", "--host", "--name", "--email"))
+        _expect(positional, options, 0, ("--kind", "--host", "--name", "--email", "--clear-token"))
         kind = options.get("--kind")
         if kind in ("gitlab", "github"):
-            if not all(options.get(name) for name in ("--host", "--name", "--email")):
+            required = ("--host", "--name", "--email") if kind == "gitlab" else ("--name", "--email")
+            if not all(options.get(name) for name in required):
                 raise _UsageError()
-            token = _secrets([applab_secrets.GIT_TOKEN])[applab_secrets.GIT_TOKEN]
+            token = applab_secrets.read_optional_dotenv_secret(applab_secrets.GIT_TOKEN) or ""
             payload = {
                 "kind": kind,
-                "host": options["--host"],
+                "host": options.get("--host", ""),
                 "name": options["--name"],
                 "email": options["--email"],
                 "token": token,
+                "clear_token": bool(options.get("--clear-token")),
             }
         elif kind == "none" and len(options) == 1:
             payload = {"kind": "none"}

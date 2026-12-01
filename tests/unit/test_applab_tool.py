@@ -410,7 +410,70 @@ def test_settings_gitはトークンをenvから読んで送る(platform, reposi
         "name": "Taro",
         "email": "t@example.com",
         "token": "glpat-secret-9876",
+        "clear_token": False,
     }
+
+
+def test_settings_gitのGitHubはhostなしで通り_本文のhostは空(platform, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    argv = ["settings", "git", "--kind", "github", "--name", "Taro", "--email", "t@example.com"]
+    assert run(*argv) == (0, ["接続設定を変えました。環境を停止して再開すると反映されます"], [])
+    assert platform.calls[-1][:2] == ("PUT", "/internal/connection-settings/git")
+    assert platform.calls[-1][2] == {
+        "kind": "github",
+        "host": "",
+        "name": "Taro",
+        "email": "t@example.com",
+        "token": "",
+        "clear_token": False,
+    }
+
+
+def test_settings_gitのGitHubにhostを付けたら基盤に送り_基盤の文言を出す(platform, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    platform.error = "GitHub ではホスト名を指定しません"
+    argv = ["settings", "git", "--kind", "github", "--host", "github.com", "--name", "Taro", "--email", "t@example.com"]
+    assert run(*argv) == (1, [], ["GitHub ではホスト名を指定しません"])
+    assert platform.calls[-1][2]["host"] == "github.com"
+
+
+def test_settings_gitのclear_tokenで本文のclear_tokenが真(platform, repository):
+    repository("OTHER=1\n")
+    argv = ["settings", "git", "--kind", "gitlab", "--host", "gitlab.test", "--name", "T", "--email", "t@example.com", "--clear-token"]
+    assert run(*argv)[0] == 0
+    assert platform.calls[-1][2]["clear_token"] is True
+    assert platform.calls[-1][2]["token"] == ""
+
+
+def test_settings_gitのclear_tokenとenvのトークンは両方を基盤に送る(platform, repository):
+    repository("APPLAB_GIT_TOKEN=glpat-secret-9876\n")
+    platform.error = "アクセストークンを消すときは、新しいアクセストークンを入れないでください"
+    argv = ["settings", "git", "--kind", "github", "--name", "T", "--email", "t@example.com", "--clear-token"]
+    assert run(*argv) == (1, [], ["アクセストークンを消すときは、新しいアクセストークンを入れないでください"])
+    assert (platform.calls[-1][2]["token"], platform.calls[-1][2]["clear_token"]) == ("glpat-secret-9876", True)
+
+
+def test_settings_gitはenvがGitの管理から外れていなければ基盤に依頼せずに断る(platform, tmp_path, monkeypatch):
+    folder = tmp_path / "workspace"
+    folder.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=folder, check=True)
+    (folder / ".env").write_text("APPLAB_GIT_TOKEN=t\n", encoding="utf-8")
+    monkeypatch.chdir(folder)
+    argv = ["settings", "git", "--kind", "github", "--name", "T", "--email", "t@example.com"]
+    assert run(*argv) == (1, [], [".env が Git の管理から外れていません。.gitignore に .env を足してください"])
+    assert platform.calls == []
+
+
+def test_settings_showはトークンが無いとき未登録(platform):
+    platform.responses[("GET", "/internal/connection-settings")] = {
+        "ai_mode": "subscription",
+        "git_kind": "github",
+        "git_host": "github.com",
+        "git_token_masked": "",
+    }
+    lines = run("settings", "show")[1]
+    assert lines[5] == "Git のホスト名\tgithub.com"
+    assert lines[6] == "Git のアクセストークン\t未登録"
 
 
 def test_settings_gitのnoneは秘密を読まずに外す(platform, tmp_path, monkeypatch):
@@ -550,6 +613,11 @@ def test_管理者でなければ基盤の文言を出して終了コード1(pla
         ["settings", "git", "--kind", "gitlab", "--host", "h"],
         ["settings", "git", "--kind", "bitbucket"],
         ["settings", "git", "--kind", "none", "--host", "h"],
+        ["settings", "git", "--kind", "none", "--clear-token"],
+        ["settings", "git", "--kind", "none", "--name", "n"],
+        ["settings", "git", "--kind", "github", "--name", "n"],
+        ["settings", "git", "--kind", "gitlab", "--name", "n", "--email", "e@example.com"],
+        ["env", "list", "--clear-token"],
         ["password", "extra"],
         ["user", "add", "dave"],
         ["user", "disable"],

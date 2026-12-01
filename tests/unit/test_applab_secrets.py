@@ -223,3 +223,43 @@ def test_本番の秘密もworktreeの中から本体の作業ツリーのenvを
     worktree = tmp_path / "workspace-worktrees" / "feature-c"
     git(repository, "worktree", "add", "-q", "-b", "feature-c", str(worktree))
     assert applab_secrets.read_production_secret("DB_PASSWORD", cwd=str(worktree)) == "prod-secret-3333"
+
+
+# ---- 任意の秘密の読み取り ----
+
+
+def test_任意の秘密はGitリポジトリの外なら無い(tmp_path):
+    (tmp_path / ".env").write_text("APPLAB_GIT_TOKEN=t\n", encoding="utf-8")
+    assert applab_secrets.read_optional_dotenv_secret("APPLAB_GIT_TOKEN", str(tmp_path)) is None
+
+
+def test_任意の秘密はenvが無ければ無い(repository):
+    assert applab_secrets.read_optional_dotenv_secret("APPLAB_GIT_TOKEN", str(repository)) is None
+
+
+def test_任意の秘密もenvがGitの管理から外れていなければ断る(tmp_path):
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    git(folder, "init", "-q")
+    write(folder, ".env", "APPLAB_GIT_TOKEN=t\n")
+    with pytest.raises(RuntimeError) as caught:
+        applab_secrets.read_optional_dotenv_secret("APPLAB_GIT_TOKEN", str(folder))
+    assert str(caught.value) == ".env が Git の管理から外れていません。.gitignore に .env を足してください"
+
+
+def test_任意の秘密は変数が無ければ無い(repository):
+    write(repository, ".gitignore", ".env\n")
+    write(repository, ".env", "OTHER=1\n")
+    assert applab_secrets.read_optional_dotenv_secret("APPLAB_GIT_TOKEN", str(repository)) is None
+
+
+def test_任意の秘密は値が空なら無い(repository):
+    write(repository, ".gitignore", ".env\n")
+    write(repository, ".env", "APPLAB_GIT_TOKEN=\n")
+    assert applab_secrets.read_optional_dotenv_secret("APPLAB_GIT_TOKEN", str(repository)) is None
+
+
+def test_任意の秘密は値があればその値(repository):
+    write(repository, ".gitignore", ".env\n")
+    write(repository, ".env", "APPLAB_GIT_TOKEN=glpat-9876\n")
+    assert applab_secrets.read_optional_dotenv_secret("APPLAB_GIT_TOKEN", str(repository)) == "glpat-9876"
