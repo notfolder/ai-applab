@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from applab.database import session_scope
 from applab.errors import DomainError, forbidden, invalid, unauthenticated
 from applab.models import ConnectionSettings, Environment, ProductionEnvironment, PublishedApp, User
-from applab.services.connection_settings import ConnectionSettingsService
+from applab.services.connection_settings import ConnectionSettingsService, read_git_connection
 from applab.services.environments import EnvironmentService
 from applab.services.git_remote import validate_repository_url
 from applab.services.nas_mounts import NasMountService
@@ -31,7 +31,7 @@ NO_USER = "その利用者は登録されていません"
 NO_PRODUCTION = "本番環境はありません"
 ADMIN_ONLY = "この操作は管理者だけができます"
 AI_KEY_REQUIRED = "キーは 1〜500 文字で入力してください"
-GIT_TOKEN_REQUIRED = "アクセストークンは 1〜500 文字で入力してください"
+GITHUB_HOST_NOT_ALLOWED = "GitHub ではホスト名を指定しません"
 GIT_KIND_REQUIRED = "Git の種類は GitLab か GitHub を選んでください"
 
 
@@ -219,30 +219,36 @@ class SettingsCommandService:
     def merge_connection_settings(self, owner_id: int, part: str, payload: dict[str, Any]) -> dict[str, Any]:
         """接続設定の AI の部分か Git の部分だけを依頼の値に置き換え、ほかは登録済みの値のまま保存する。
 
-        登録済みのキーとアクセストークンは、空で渡して登録済みの値を変えない扱いにする。Git の種類が
-        ``none`` なら、Git の部分を空にする（Git の接続先を未登録に戻す）。
+        登録済みのキーとアクセストークンは、空で渡して登録済みの値を変えない扱いにする。登録済みの Git の値は
+        接続設定の Git の値の読み取りで読む。Git の種類が ``none`` なら、Git の部分を空にする（Git の接続先を
+        未登録に戻す）。種類が ``github`` でホスト名を受けたら断る。アクセストークンは任意で、``clear_token`` は
+        そのまま保存の処理の消す指定に渡す。
 
         Args:
             owner_id: 持ち主の番号。
             part: ``ai`` か ``git``。
             payload: 依頼の値。AI は ``mode``、``url``、``key``、``model``。Git は ``kind``、``host``、``token``、
-                ``name``、``email``。
+                ``name``、``email``、``clear_token``。
 
         Returns:
             保存後の接続設定（キーとトークンは伏せ字）。
+
+        Raises:
+            DomainError: 依頼の値の誤り（接続設定は変えない）。
         """
         with session_scope(self._sessions) as db:
             row = db.get(ConnectionSettings, owner_id)
+            git = read_git_connection(row)
             merged: dict[str, Any] = {
                 "ai_mode": (row.ai_mode or "") if row else "",
                 "ai_base_url": (row.ai_base_url or "") if row else "",
                 "ai_key": "",
                 "ai_model": (row.ai_model or "") if row else "",
-                "git_kind": (row.git_kind or "") if row else "",
-                "git_host": (row.git_host or "") if row else "",
+                "git_kind": git["kind"],
+                "git_host": git["host"],
                 "git_token": "",
-                "git_user_name": (row.git_user_name or "") if row else "",
-                "git_user_email": (row.git_user_email or "") if row else "",
+                "git_user_name": git["user_name"],
+                "git_user_email": git["user_email"],
             }
         if part == "ai":
             mode = _text(payload, "mode")
@@ -261,17 +267,19 @@ class SettingsCommandService:
             else:
                 if kind not in ("gitlab", "github"):
                     raise invalid(GIT_KIND_REQUIRED, "git_kind")
+                host = _text(payload, "host")
+                if kind == "github" and host:
+                    raise invalid(GITHUB_HOST_NOT_ALLOWED, "git_host")
                 merged.update(
                     {
                         "git_kind": kind,
-                        "git_host": _text(payload, "host"),
+                        "git_host": host,
                         "git_token": _text(payload, "token"),
                         "git_user_name": _text(payload, "name"),
                         "git_user_email": _text(payload, "email"),
+                        "clear_git_token": payload.get("clear_token") is True,
                     }
                 )
-                if not merged["git_token"]:
-                    raise invalid(GIT_TOKEN_REQUIRED, "git_token")
         else:
             raise invalid("変える接続設定を選んでください")
         result: dict[str, Any] = self.connection_settings.save(owner_id, merged)

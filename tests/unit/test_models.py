@@ -137,12 +137,20 @@ def test_Gitの種類はgitlabかgithubか空(sessions, owner):
     add(sessions, ConnectionSettings(user_id=owner, ai_mode="subscription", git_kind="gitlab", **git))
 
 
-@pytest.mark.parametrize("missing", ["git_host", "git_token", "git_user_name", "git_user_email"])
-def test_Gitの種類があるときはホストとトークンと名前とメールが要る(sessions, owner, missing):
+@pytest.mark.parametrize("missing", ["git_host", "git_user_name", "git_user_email"])
+def test_Gitの種類があるときはホストと名前とメールが要る(sessions, owner, missing):
     git = {"git_host": "git.test", "git_token": "t", "git_user_name": "n", "git_user_email": "a@b.test"}
     git[missing] = None
     with pytest.raises(IntegrityError):
         add(sessions, ConnectionSettings(user_id=owner, ai_mode="subscription", git_kind="github", **git))
+
+
+def test_GitLabでトークンの無い接続設定を保存できる(sessions, owner):
+    git = {"git_host": "git.test", "git_user_name": "n", "git_user_email": "a@b.test"}
+    add(sessions, ConnectionSettings(user_id=owner, ai_mode="subscription", git_kind="gitlab", **git))
+    with session_scope(sessions) as db:
+        row = db.get(ConnectionSettings, owner)
+        assert row.git_kind == "gitlab" and row.git_token is None
 
 
 def test_環境の警告の既定は偽(sessions, env):
@@ -151,6 +159,13 @@ def test_環境の警告の既定は偽(sessions, env):
         assert (row.warning_first_conversation, row.warning_nas, row.warning_docker) == (False, False, False)
         assert row.warning_project is False
         assert row.busy_operation is None and row.error_message is None and row.ui_password is None
+
+
+def test_新しい環境の最初の会話の識別子は空で_開いたかは偽(sessions, env):
+    with session_scope(sessions) as db:
+        row = db.get(Environment, env)
+        assert row.first_conversation_id is None
+        assert row.first_conversation_opened is False
 
 
 def test_環境は登録済みの利用者にだけ持たせられる(sessions):

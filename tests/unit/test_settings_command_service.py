@@ -204,7 +204,7 @@ def test_Gitの部分だけを置き換えAIの部分は残す(platform, command
     commands.merge_connection_settings(
         owner,
         "git",
-        {"kind": "github", "host": "github.com", "token": "ghp-4444", "name": "Taro", "email": "taro@example.com"},
+        {"kind": "github", "token": "ghp-4444", "name": "Taro", "email": "taro@example.com"},
     )
     row = settings_row(platform, owner)
     assert (row["ai_mode"], row["ai_base_url"], row["ai_key"], row["ai_model"]) == (
@@ -214,6 +214,47 @@ def test_Gitの部分だけを置き換えAIの部分は残す(platform, command
         "m-2",
     )
     assert (row["git_kind"], row["git_host"], row["git_token"]) == ("github", "github.com", "ghp-4444")
+
+
+def test_GitHubでホスト名を受けたら断り_接続設定は変わらない(platform, commands, owner):
+    platform.services.connection_settings.save(owner, {"ai_mode": "subscription", **GIT})
+    before = settings_row(platform, owner)
+    payload = {"kind": "github", "host": "github.com", "name": "Taro", "email": "taro@example.com"}
+    assert raised(lambda: commands.merge_connection_settings(owner, "git", payload)) == (
+        400,
+        "GitHub ではホスト名を指定しません",
+    )
+    assert settings_row(platform, owner) == before
+
+
+def test_Gitの変更はトークンが空でも保存でき_登録済みのトークンを残す(platform, commands, owner):
+    platform.services.connection_settings.save(owner, {"ai_mode": "subscription"})
+    payload = {"kind": "gitlab", "host": "gitlab.test", "name": "T", "email": "t@example.com"}
+    commands.merge_connection_settings(owner, "git", payload)
+    assert settings_row(platform, owner)["git_token"] is None
+    commands.merge_connection_settings(owner, "git", {**payload, "token": "glpat-5555"})
+    commands.merge_connection_settings(owner, "git", payload)
+    assert settings_row(platform, owner)["git_token"] == "glpat-5555"
+
+
+def test_clear_tokenは保存の処理の消す指定に渡る(platform, commands, owner):
+    platform.services.connection_settings.save(owner, {"ai_mode": "subscription", **GIT})
+    payload = {"kind": "gitlab", "host": "gitlab.test", "name": "T", "email": "t@example.com", "clear_token": True}
+    result = commands.merge_connection_settings(owner, "git", payload)
+    assert settings_row(platform, owner)["git_token"] is None
+    assert result["git_token_masked"] == ""
+
+
+def test_AIの変更は登録済みのGitHubの接続設定をgithub_comにして残す(platform, commands, owner):
+    from applab.database import session_scope
+    from applab.models import ConnectionSettings
+
+    platform.services.connection_settings.save(owner, {"ai_mode": "subscription", **GIT, "git_kind": "github"})
+    with session_scope(platform.services.sessions) as db:
+        db.get(ConnectionSettings, owner).git_host = "git.example.test"
+    commands.merge_connection_settings(owner, "ai", {"mode": "subscription"})
+    row = settings_row(platform, owner)
+    assert (row["git_kind"], row["git_host"], row["git_token"]) == ("github", "github.com", "glpat-token-1111")
 
 
 def test_Gitの種類がnoneならGitの部分を空にする(platform, commands, owner):
@@ -239,7 +280,10 @@ def test_AIの接続方式が未登録ならGitの変更は接続設定と同じ
         ("ai", {"mode": "endpoint", "url": "https://ai.test/v1"}, "キーは 1〜500 文字で入力してください"),
         ("ai", {"mode": "endpoint", "url": "ftp://ai.test", "key": "sk-1"}, "接続先の URL は http:// か https:// で始まるものにしてください"),
         ("ai", {"mode": "other"}, "AI の接続方式を選んでください"),
-        ("git", {"kind": "gitlab", "host": "gitlab.test", "name": "T", "email": "t@example.com"}, "アクセストークンは 1〜500 文字で入力してください"),
+        ("git", {"kind": "gitlab", "host": "gitlab.test", "token": "t" * 501, "name": "T", "email": "t@example.com"}, "アクセストークンは 1〜500 文字で入力してください"),
+        ("git", {"kind": "gitlab", "host": "", "name": "T", "email": "t@example.com"}, "Git のホスト名を入力してください"),
+        ("git", {"kind": "github", "host": "github.com", "name": "T", "email": "t@example.com"}, "GitHub ではホスト名を指定しません"),
+        ("git", {"kind": "gitlab", "host": "gitlab.test", "token": "t", "clear_token": True, "name": "T", "email": "t@example.com"}, "アクセストークンを消すときは、新しいアクセストークンを入れないでください"),
         ("git", {"kind": "gitlab", "host": "gitlab.test", "token": "t", "name": "T", "email": "bad"}, "メールアドレスの形式が正しくありません"),
         ("git", {"kind": "bitbucket"}, "Git の種類は GitLab か GitHub を選んでください"),
         ("git", {}, "Git の種類は GitLab か GitHub を選んでください"),

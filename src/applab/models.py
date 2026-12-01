@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, declarative_base, mapped_column, relationship
 
 Base = declarative_base()
@@ -32,7 +32,7 @@ class ConnectionSettings(Base):
         CheckConstraint("ai_mode != 'endpoint' or (ai_base_url is not null and ai_key is not null)"),
         CheckConstraint("git_kind is null or git_kind in ('gitlab', 'github')"),
         CheckConstraint(
-            "git_kind is null or (git_host is not null and git_token is not null"
+            "git_kind is null or (git_host is not null"
             " and git_user_name is not null and git_user_email is not null)"
         ),
     )
@@ -75,6 +75,10 @@ class Environment(Base):
     subnet_index: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
     internal_token: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     ui_password: Mapped[Optional[str]] = mapped_column(Text)
+    first_conversation_id: Mapped[Optional[str]] = mapped_column(Text)
+    first_conversation_opened: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("0")
+    )
 
     owner: Mapped[User] = relationship(User)
     apps: Mapped[list["PublishedApp"]] = relationship(

@@ -15,8 +15,10 @@ from conftest import (
     configure_ai,
     create_environment,
     open_page,
+    resume_environment,
     run_in_environment,
     smb_can_list,
+    stop_environment,
     ui_login,
     unique,
     wait_until,
@@ -103,7 +105,7 @@ def test_user_administration(browser: Any, login: Callable[..., Any]) -> None:
 
 
 def test_connection_settings(make_user: Callable[..., dict[str, str]], login: Callable[..., Any]) -> None:
-    """接続設定を登録でき、環境に渡ること。"""
+    """接続設定を登録でき、環境に渡り、Git は種類に要る項目だけで登録でき、トークンを消せること。"""
     user = make_user("conn", ai=False)
     api = Api(user["username"], PASSWORD)
     token = "glpat-secret-token-9876"
@@ -116,7 +118,7 @@ def test_connection_settings(make_user: Callable[..., dict[str, str]], login: Ca
     page.get_by_test_id("settings-save").click()
     page.get_by_test_id("settings-saved").wait_for()
 
-    # 2. Git の種類、ホスト名、アクセストークン、名前、メールアドレスを登録する
+    # 2. Git の種類を GitLab にし、ホスト名、アクセストークン、名前、メールアドレスを登録する
     page.get_by_test_id("settings-git-kind").select_option("gitlab")
     page.get_by_test_id("settings-git-host").fill(git_host)
     page.get_by_test_id("settings-git-token").fill(token)
@@ -139,11 +141,12 @@ def test_connection_settings(make_user: Callable[..., dict[str, str]], login: Ca
     page.get_by_test_id("password-error").wait_for()
     assert "パスワードは 8 文字以上にしてください" in page.get_by_test_id("password-error").inner_text()
 
-    # 5. 環境を作り、環境の中で Git の設定と認証の状態を確かめる
+    # 5. 環境を作り、環境の中で Git の設定と認証の状態（https:// と http:// の両方）を確かめる
     first = create_environment(api, unique("env"))
     assert run_in_environment(first["id"], "git config --global user.name")[1].strip() == "山田 太郎"
     assert run_in_environment(first["id"], "git config --global user.email")[1].strip() == "yamada@example.test"
-    assert f"@{git_host}" in run_in_environment(first["id"], "cat ~/.git-credentials")[1]
+    credentials = run_in_environment(first["id"], "cat ~/.git-credentials")[1].split()
+    assert sorted(credentials) == sorted([f"https://oauth2:{token}@{git_host}", f"http://oauth2:{token}@{git_host}"])
     assert run_in_environment(first["id"], "git config --global credential.helper")[1].strip() == "store"
     assert git_host in run_in_environment(first["id"], "glab config get token --host " + git_host + " | wc -c; glab auth status 2>&1")[1]
     assert run_in_environment(first["id"], "printenv ANTHROPIC_BASE_URL")[0] != 0
@@ -159,6 +162,45 @@ def test_connection_settings(make_user: Callable[..., dict[str, str]], login: Ca
     second = create_environment(api, unique("env"))
     assert run_in_environment(second["id"], "printenv ANTHROPIC_BASE_URL")[1].strip() == base_url
     assert run_in_environment(second["id"], "printenv ANTHROPIC_AUTH_TOKEN")[1].strip() == MOCK_AI_KEY
+
+    # 7. 種類を GitHub にして画面を見る → ホスト名の入力欄が消え、「ホスト名: github.com」が出る
+    page.get_by_test_id("settings-git-kind").select_option("github")
+    page.get_by_test_id("settings-git-host-fixed").wait_for()
+    assert "ホスト名: github.com" in page.get_by_test_id("settings-git-host-fixed").inner_text()
+    assert page.get_by_test_id("settings-git-host").count() == 0
+
+    # 8. 「登録済みのアクセストークンを消す」にチェックを入れ、トークンの入力欄にも値を入れて保存する → 断られ、トークンは残る
+    clear_message = "アクセストークンを消すときは、新しいアクセストークンを入れないでください"
+    page.get_by_test_id("settings-git-clear-token").check()
+    page.get_by_test_id("settings-git-token").fill("glpat-other-token-1111")
+    page.get_by_test_id("settings-save").click()
+    page.get_by_test_id("settings-error-git_token").wait_for()
+    assert clear_message in page.get_by_test_id("settings-error-git_token").inner_text()
+    settings = api.get("/api/connection-settings").json()
+    assert settings["git_token_masked"].endswith("9876")
+    assert (settings["git_kind"], settings["git_host"]) == ("gitlab", git_host)
+
+    # 9. トークンの入力欄を空にして、チェックだけを入れて保存し、画面を開き直す
+    page.get_by_test_id("settings-git-token").fill("")
+    page.get_by_test_id("settings-save").click()
+    wait_until(lambda: api.get("/api/connection-settings").json()["git_token_masked"] == "", 10, what="トークンの削除")
+    page.reload()
+    page.get_by_test_id("settings-git-token-missing").wait_for()
+    assert "アクセストークンが無いと、非公開のリポジトリの読み書きと" in page.get_by_test_id("settings-git-token-missing").inner_text()
+    assert page.get_by_test_id("settings-git-token-masked").count() == 0
+    assert page.get_by_test_id("settings-git-clear-token").count() == 0
+    settings = api.get("/api/connection-settings").json()
+    assert (settings["git_kind"], settings["git_host"], settings["git_token_masked"]) == ("github", "github.com", "")
+
+    # 10. 環境を停止して再開し、環境の中で Git の設定と認証の状態を確かめる → 名前とメールアドレスだけが設定されている
+    stop_environment(api, first["id"])
+    resume_environment(api, first["id"])
+    assert run_in_environment(first["id"], "git config --global user.name")[1].strip() == "山田 太郎"
+    assert run_in_environment(first["id"], "git config --global user.email")[1].strip() == "yamada@example.test"
+    assert run_in_environment(first["id"], "test -e ~/.git-credentials")[0] != 0
+    assert run_in_environment(first["id"], "git config --global credential.helper")[1].strip() == ""
+    assert run_in_environment(first["id"], "test -e ~/.config/gh/hosts.yml")[0] != 0
+    assert run_in_environment(first["id"], "test -e ~/.config/glab-cli/config.yml")[0] != 0
 
 
 def test_admin_cleanup_cli(make_user: Callable[..., dict[str, str]], login: Callable[..., Any]) -> None:

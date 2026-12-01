@@ -262,3 +262,29 @@ def test_プロジェクトの作成でつながらなければエラーにす�
     recorder = Recorder(error=httpx.ConnectError("refused"))
     with pytest.raises(ClaudecodeuiError):
         client_with(recorder).create_project("screen-token", "/workspace/appx", "appx")
+
+
+# ---- 会話の画面の場所 ----
+
+
+def test_会話の画面の場所は_session_と識別子():
+    assert ClaudecodeuiClient.conversation_page_path("f9cf775a-9427-4275-99e4-2bcb073ebe72") == (
+        "/session/f9cf775a-9427-4275-99e4-2bcb073ebe72"
+    )
+    assert ClaudecodeuiClient.conversation_page_path("a_b.c~d") == "/session/a_b.c~d"
+
+
+@pytest.mark.parametrize(
+    ("session_id", "path"),
+    [("a/b", "/session/a%2Fb"), ("a?b", "/session/a%3Fb"), ("a#b", "/session/a%23b"), ("a b", "/session/a%20b"), ("a%b", "/session/a%25b")],
+)
+def test_会話の画面の場所は記号を符号化する(session_id, path):
+    assert ClaudecodeuiClient.conversation_page_path(session_id) == path
+
+
+def test_会話の画面の場所は空の識別子をエラーにし_通信しない():
+    recorder = Recorder()
+    client = ClaudecodeuiClient(BASE, transport=httpx.MockTransport(recorder))
+    with pytest.raises(ClaudecodeuiError):
+        client.conversation_page_path("")
+    assert recorder.requests == []

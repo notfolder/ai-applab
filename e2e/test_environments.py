@@ -10,6 +10,7 @@ from conftest import (
     CREATE_TIMEOUT,
     MODE,
     PASSWORD,
+    REAL_SET_URL,
     Api,
     add_set_version,
     base_settings,
@@ -20,6 +21,7 @@ from conftest import (
     environment_address,
     environment_container,
     restart_platform,
+    resume_environment,
     run_in_environment,
     stack_container,
     start_echo_app,
@@ -370,3 +372,123 @@ def test_owner_only_access(make_user: Callable[..., dict[str, str]], login: Call
     )
     assert code != 0
     assert not can_connect(address, 8000)
+
+
+# ---- 初めて入ったときの最初の会話 ----
+
+MOCK_FIRST_PROMPT = "要件定義を始めてください。"
+MOCK_AI_REPLY = "こんにちは。どのような業務のアプリを作りたいですか。"
+ENTER_PATH = "/__applab_enter"
+
+
+def _first_prompt_head() -> str:
+    """最初の指示文を持つセットの、最初の指示文の先頭の文。"""
+    if MODE == "mock":
+        return MOCK_FIRST_PROMPT
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as work:
+        subprocess.run(["git", "clone", "--quiet", "--depth", "1", REAL_SET_URL, work], check=True, timeout=120)
+        with open(f"{work}/first-prompt.md", encoding="utf-8") as handle:
+            text = handle.read().strip()
+    return text.split("。")[0].split("\n")[0]
+
+
+def _open_and_follow(page: Any, open_screen: Callable[[], Any], screen_port: int) -> tuple[Any, str]:
+    """環境の画面を開き、ブラウザが環境の画面で最初に要求した URL のパスを返す。
+
+    入るためのページを通ったときは、そのページの移り先のパスを返す（claudecodeui がそのあと画面の中で URL を変えても問わない）。
+    """
+    paths: list[str] = []
+
+    def record(request: Any) -> None:
+        url = httpx.URL(request.url)
+        if request.is_navigation_request() and url.port == screen_port:
+            paths.append(url.path)
+
+    page.context.on("request", record)
+    try:
+        screen = open_screen()
+        screen.wait_for_url(lambda url: ENTER_PATH not in url)
+        screen.wait_for_load_state("networkidle")
+    finally:
+        page.context.remove_listener("request", record)
+    assert paths, "環境の画面への要求がありません"
+    if ENTER_PATH in paths:
+        following = paths[paths.index(ENTER_PATH) + 1 :]
+        assert following, paths
+        return screen, following[0]
+    return screen, paths[0]
+
+
+def _open_from_list(page: Any, name: str, screen_port: int) -> tuple[Any, str]:
+    def open_screen() -> Any:
+        with page.expect_popup() as popup_info:
+            _row(page, name).get_by_test_id("env-open").click()
+        return popup_info.value
+
+    return _open_and_follow(page, open_screen, screen_port)
+
+
+def _projects_text(screen: Any) -> str:
+    return screen.evaluate(
+        "async () => { const t = localStorage.getItem('auth-token');"
+        " return await (await fetch('/api/projects', {headers: {Authorization: 'Bearer ' + t}})).text(); }"
+    )
+
+
+def test_open_first_conversation(make_user: Callable[..., dict[str, str]], login: Callable[..., Any]) -> None:
+    """初めて環境に入ったときだけ最初の会話が開き、2 回目からは claudecodeui の先頭が開くこと。"""
+    user = make_user("first")
+    api = Api(user["username"], PASSWORD)
+    page = login(user)
+
+    # 1. 環境の作成画面から、最初の指示文を持つセットを選んで環境 X を作る
+    x_name = unique("env")
+    _create_by_screen(page, x_name, "with-prompt")
+    _row(page, x_name).wait_for()
+    _wait_row_state(page, x_name, "稼働中", CREATE_TIMEOUT)
+    x = next(e for e in api.get("/api/environments").json() if e["name"] == x_name)
+    x_port = int(x["screen_port"])
+
+    # 2. 一覧の「開く」で X を開く → 最初の会話の画面が開き、最初の指示文と AI の返事が出る
+    screen, path = _open_from_list(page, x_name, x_port)
+    assert path.startswith("/session/"), path
+    session_id = path[len("/session/") :]
+    assert screen.locator("input[type=password]").count() == 0
+    head = _first_prompt_head()
+    wait_until(lambda: head in body_text(screen), 60, what="最初の指示文の表示")
+    if MODE == "mock":
+        wait_until(lambda: MOCK_AI_REPLY in body_text(screen), 60, what="AI の返事の表示")
+    else:
+        code, replies = run_in_environment(x["id"], "python3 - <<'PYEOF'\n" + COUNT_AI_REPLIES + "\nPYEOF")
+        assert code == 0 and int(replies.strip()) >= 1, replies
+    screen.close()
+
+    # 3. タブを閉じ、もう一度「開く」で X を開く → claudecodeui の先頭が開き、会話の一覧に最初の会話がある
+    screen, path = _open_from_list(page, x_name, x_port)
+    assert path == "/", path
+    assert screen.locator("input[type=password]").count() == 0
+    assert session_id in _projects_text(screen)
+    screen.close()
+
+    # 4. X を停止して再開し、新しいブラウザの文脈（入ったことを示すクッキーが無い）で環境の画面の URL を直接開く
+    stop_environment(api, x["id"])
+    resume_environment(api, x["id"])
+    fresh = login(user)
+    screen, path = _open_and_follow(fresh, lambda: (fresh.goto(x["screen_url"]), fresh)[1], x_port)
+    assert path == "/", path
+    assert screen.locator("input[type=password]").count() == 0
+    assert session_id in _projects_text(screen)
+
+    # 5. セットを選ばずに環境 Y を作り、「開く」で開く → claudecodeui の先頭が開く
+    y_name = unique("env")
+    _create_by_screen(page, y_name)
+    _row(page, y_name).wait_for()
+    _wait_row_state(page, y_name, "稼働中", CREATE_TIMEOUT)
+    y = next(e for e in api.get("/api/environments").json() if e["name"] == y_name)
+    screen, path = _open_from_list(page, y_name, int(y["screen_port"]))
+    assert path == "/", path
+    assert screen.locator("input[type=password]").count() == 0
+    screen.close()

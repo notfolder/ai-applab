@@ -6,8 +6,8 @@
 | このフォルダのファイル | セットのリポジトリでの置き場所 | 環境での置き場所 |
 |---|---|---|
 | GitHub の notfolder/isdd の、指定した版のタグの `skills/isdd-*` | `claude/skills/isdd-*/` | `~/.claude/skills/isdd-*/` |
-| `claude/CLAUDE.md`（日本語で応答する、isdd で進める、作業フォルダそのものを 1 つのアプリの Git リポジトリにし、2 つ目のアプリは別の環境で作る） | `claude/CLAUDE.md` | `~/.claude/CLAUDE.md` |
-| `first-prompt.md`（何から始めるかと Git リポジトリを利用者に質問させ、既存のリポジトリは作業フォルダに clone させる。作業フォルダが既に Git リポジトリなら、リポジトリの質問を飛ばして `origin` を使わせる） | `first-prompt.md` | 環境を作ったときの最初の会話 |
+| `claude/CLAUDE.md`（日本語で応答する、最初の問いには「作りたいアプリの相談をしてください。」とだけ答える、相談を受けたら作業フォルダの状態でスキルを選ぶ、Git リポジトリでなければ `git init` だけ行いリモートは push が要るときに聞く、作業フォルダそのものを 1 つのアプリの Git リポジトリにし、2 つ目のアプリは別の環境で作る） | `claude/CLAUDE.md` | `~/.claude/CLAUDE.md` |
+| `first-prompt.md`（利用者の一言「はじめに何をすればよいですか？」） | `first-prompt.md` | 環境を作ったときの最初の会話 |
 
 基盤はセットのリポジトリの `claude/` の中身と `first-prompt.md` だけを読む。作業フォルダには何も置かず、環境を作った直後の作業フォルダは空になる（既存のリポジトリを作業フォルダに clone できるようにするため）。
 
@@ -20,6 +20,7 @@ sets/isdd/publish.sh <セットのリポジトリの push 先の URL> v2.5.0
 ```
 
 この Mac の中の Git サーバー（`external/skill-set-repository/local/README.md`）に置く場合は、先にリポジトリを作る。
+この Git サーバーには E2E のテスト用のセット（`applab-test-set.git`。`.env` の `E2E_SET_REPOSITORY_URL`）もある。isdd のセットの push 先にしない。
 
 ```
 docker exec applab-set-repo sh -c 'git init -q --bare --initial-branch=main /srv/git/isdd-set.git && git -C /srv/git/isdd-set.git config http.receivepack true'

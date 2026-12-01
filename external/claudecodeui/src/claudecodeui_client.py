@@ -1,6 +1,7 @@
 """claudecodeui の連携ライブラリ。環境の中の claudecodeui の API を 1 つずつメソッドにする薄い包み。"""
 
 from typing import Any, Optional
+from urllib.parse import quote
 
 import httpx
 
@@ -48,6 +49,25 @@ class ClaudecodeuiClient:
     @staticmethod
     def _bearer(token: str) -> dict[str, str]:
         return {"Authorization": f"Bearer {token}"}
+
+    @staticmethod
+    def conversation_page_path(session_id: str) -> str:
+        """会話の識別子から、その会話を表示する claudecodeui の画面の場所を返す。通信はしない。
+
+        識別子は URL のパスの部品として符号化する（英数字と ``-``、``_``、``.``、``~`` 以外を ``%XX`` にする）。
+
+        Args:
+            session_id: 会話の識別子（会話の開始の API が返した ``sessionId``）。
+
+        Returns:
+            画面の場所（``/session/<符号化した識別子>``）。
+
+        Raises:
+            ClaudecodeuiError: 識別子が空のとき。
+        """
+        if not session_id:
+            raise ClaudecodeuiError("会話の識別子がありません")
+        return "/session/" + quote(session_id, safe="")
 
     def get_auth_status(self) -> dict[str, Any]:
         """認証の状態を取得する。起動の完了の確認にも使う。

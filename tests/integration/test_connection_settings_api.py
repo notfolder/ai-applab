@@ -175,7 +175,6 @@ def test_管理者も自分の接続設定を保存できる(platform):
         ({"ai_model": "m" * 101}, "ai_model"),
         ({"git_kind": "svn"}, "git_kind"),
         ({"git_host": ""}, "git_host"),
-        ({"git_token": ""}, "git_token"),
         ({"git_token": "t" * 501}, "git_token"),
         ({"git_user_name": ""}, "git_user_name"),
         ({"git_user_name": "n" * 51}, "git_user_name"),
@@ -259,3 +258,61 @@ def test_本番環境があってもGitのホストの変更は通す(platform, 
     response = taro.put(URL, json={**FULL, "git_host": "gitlab.example.test"})
     assert response.status_code == 200, response.text
     assert stored(platform, taro)["git_host"] == "gitlab.example.test"
+
+
+# ---- GitHub のホスト名、任意のアクセストークン、トークンの削除 ----
+
+
+CLEAR = "アクセストークンを消すときは、新しいアクセストークンを入れないでください"
+
+
+def test_GitHubは送られたホスト名を使わずgithub_comを書き_取得もgithub_comを返す(platform, taro):
+    response = taro.put(URL, json={**FULL, "git_kind": "github", "git_host": "gitlab.test"})
+    assert response.status_code == 200, response.text
+    assert response.json()["git_host"] == "github.com"
+    assert taro.get(URL).json()["git_host"] == "github.com"
+    assert stored(platform, taro)["git_host"] == "github.com"
+    assert taro.put(URL, json={**FULL, "git_kind": "github", "git_host": ""}).status_code == 200
+
+
+def test_GitLabはホスト名が空なら400(platform, taro):
+    from conftest import assert_error
+
+    assert_error(taro.put(URL, json={**FULL, "git_host": ""}), 400, "Git のホスト名を入力してください", "git_host")
+    assert stored(platform, taro) is None
+
+
+def test_アクセストークンは無くても保存でき_伏せ字は空(platform, taro):
+    response = taro.put(URL, json={**FULL, "git_token": ""})
+    assert response.status_code == 200, response.text
+    assert response.json()["git_token_masked"] == ""
+    assert taro.get(URL).json()["git_token_masked"] == ""
+    assert stored(platform, taro)["git_token"] is None
+
+
+def test_消す指定で登録済みのトークンを消す(platform, taro):
+    assert taro.put(URL, json=FULL).status_code == 200
+    response = taro.put(URL, json={**FULL, "git_token": "", "clear_git_token": True})
+    assert response.status_code == 200, response.text
+    assert response.json()["git_token_masked"] == ""
+    row = stored(platform, taro)
+    assert row["git_token"] is None
+    assert (row["git_kind"], row["git_host"], row["git_user_email"]) == ("gitlab", "gitlab.test", "taro@applab.test")
+
+
+def test_消す指定と新しいトークンを同時に送ったら400で_何も変えない(platform, taro):
+    from conftest import assert_error
+
+    assert taro.put(URL, json=FULL).status_code == 200
+    before = stored(platform, taro)
+    response = taro.put(URL, json={**FULL, "git_host": "other.test", "git_token": "glpat-new-0000", "clear_git_token": True})
+    assert_error(response, 400, CLEAR, "git_token")
+    assert stored(platform, taro) == before
+
+
+def test_本番環境があってもトークンだけを消す保存は通す(platform, taro):
+    assert taro.put(URL, json=FULL).status_code == 200
+    add_production(platform, taro)
+    response = taro.put(URL, json={**FULL, "git_token": "", "clear_git_token": True})
+    assert response.status_code == 200, response.text
+    assert stored(platform, taro)["git_token"] is None

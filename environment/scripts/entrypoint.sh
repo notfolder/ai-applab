@@ -24,13 +24,20 @@ configure_git() {
     as_node git config --global user.email "$GIT_USER_EMAIL"
   fi
 
+  # 前の起動で書いた認証を消す（アクセストークンが無くなったときに残さないため）
   rm -f "$NODE_HOME/.git-credentials" "$NODE_HOME/.config/gh/hosts.yml" "$NODE_HOME/.config/glab-cli/config.yml"
+  as_node git config --global --unset-all credential.helper 2>/dev/null || true
+  # 種類、ホスト名、アクセストークンのどれかが無ければ、認証を作らない
   if [ -z "${GIT_KIND:-}" ] || [ -z "${GIT_HOST:-}" ] || [ -z "${GIT_TOKEN:-}" ]; then
     return
   fi
 
+  # 認証は接続設定のホストにだけ、https:// と http:// の両方に書く
+  local encoded
+  encoded="$(urlencode "$GIT_TOKEN")"
   as_node git config --global credential.helper store
-  printf 'https://oauth2:%s@%s\n' "$(urlencode "$GIT_TOKEN")" "$GIT_HOST" > "$NODE_HOME/.git-credentials"
+  printf 'https://oauth2:%s@%s\nhttp://oauth2:%s@%s\n' "$encoded" "$GIT_HOST" "$encoded" "$GIT_HOST" \
+    > "$NODE_HOME/.git-credentials"
   chown node:node "$NODE_HOME/.git-credentials"
   chmod 600 "$NODE_HOME/.git-credentials"
 

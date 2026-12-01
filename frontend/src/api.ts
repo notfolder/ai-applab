@@ -194,6 +194,8 @@ export interface ConnectionSettingsInput {
   git_token: string
   git_user_name: string
   git_user_email: string
+  /** 真なら登録済みのアクセストークンを消す。 */
+  clear_git_token?: boolean
 }
 
 /** Git に保管していない変更があるかの確認の結果。 */

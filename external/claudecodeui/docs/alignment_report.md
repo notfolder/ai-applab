@@ -35,3 +35,14 @@
 ## 6. 設計に進めるかの判定
 
 進められる。
+
+## 変更の確認（2026-12-01、GitHub issue #7）
+
+入力した要件: 変更要件定義書 `.history/20261201-git-settings-and-first-conversation/change_requirements.md`
+
+| 要件 | 確認した内容 | 判定 |
+|---|---|---|
+| `RQ-EX-OPEN-CONVERSATION-PAGE`、`RQ-FT-OPEN-FIRST-CONVERSATION-ON-FIRST-ENTRY` | 会話の開始の API が返す会話の識別子で `/session/<会話の識別子>` を開くと、その会話が表示された（調査レポート 3 章の 2026-12-01 の接続テスト） | 一致 |
+| isdd のセットの直し（変更要件定義書 1-2。最初の指示文を利用者の一言にする） | 最初の指示文は利用者の発言と会話の題名として画面に出た。指示文を利用者の一言にする直しと合う | 一致 |
+
+不整合は無い。claudecodeui を改変せずにできる。設計に進められる。

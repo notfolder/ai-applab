@@ -164,8 +164,25 @@ OLD_NAS_MOUNTS = """CREATE TABLE nas_mounts (
     FOREIGN KEY(environment_id) REFERENCES environments (id) ON DELETE CASCADE)"""
 
 
+OLD_CONNECTION_SETTINGS = """CREATE TABLE connection_settings (
+    user_id INTEGER NOT NULL, ai_mode TEXT NOT NULL, ai_base_url TEXT, ai_key TEXT, ai_model TEXT,
+    git_kind TEXT, git_host TEXT, git_token TEXT, git_user_name TEXT, git_user_email TEXT,
+    PRIMARY KEY (user_id),
+    CHECK (ai_mode in ('endpoint', 'subscription')),
+    CHECK (ai_mode != 'endpoint' or (ai_base_url is not null and ai_key is not null)),
+    CHECK (git_kind is null or git_kind in ('gitlab', 'github')),
+    CHECK (git_kind is null or (git_host is not null and git_token is not null
+        and git_user_name is not null and git_user_email is not null)),
+    FOREIGN KEY(user_id) REFERENCES users (id))"""
+
+
 def make_old_database(path):
-    """本番環境を足す前の形の DB を作る（公開アプリと NAS のマウントに本番環境への参照が無く、新しいテーブルも無い）。"""
+    """旧い形の DB を作る。
+
+    公開アプリと NAS のマウントに本番環境への参照が無く、本番環境のテーブルも無い。接続設定はアクセストークンを
+    必須にする制約の形で、種類が GitHub で利用者が入れたホスト名とトークンのある行と、種類が GitLab の行がある。
+    環境のテーブルに最初の会話の 2 つの列が無い。
+    """
     factory = create_session_factory(path)
     owner, guest, ids = populate(factory)
     engine = engine_of(factory)
@@ -193,6 +210,18 @@ def make_old_database(path):
             "INSERT INTO nas_mounts VALUES (?, ?, ?, ?, ?)",
             (row["id"], row["environment_id"], row["nas_path"], row["target_path"], row["read_only"]),
         )
+    connection.execute("DROP TABLE connection_settings")
+    connection.execute(OLD_CONNECTION_SETTINGS)
+    connection.execute(
+        "INSERT INTO connection_settings VALUES (?, 'subscription', NULL, NULL, NULL, 'github', ?, ?, ?, ?)",
+        (owner, "git.example.test", "token-github", "太郎", "taro@example.test"),
+    )
+    connection.execute(
+        "INSERT INTO connection_settings VALUES (?, 'subscription', NULL, NULL, NULL, 'gitlab', ?, ?, ?, ?)",
+        (guest, "gitlab.example.test", "token-gitlab", "次郎", "jiro@example.test"),
+    )
+    connection.execute("ALTER TABLE environments DROP COLUMN first_conversation_opened")
+    connection.execute("ALTER TABLE environments DROP COLUMN first_conversation_id")
     connection.execute("PRAGMA foreign_keys=ON")
     raw.close()
     engine.dispose()
@@ -241,8 +270,65 @@ def test_旧い形のDBは起動のときに新しい形に移し_行が残る(t
         engine_of(factory).dispose()
 
 
+def test_旧い形の接続設定と環境は起動のときに移し_行と値が残る(tmp_path):
+    from applab.models import ConnectionSettings
+
+    path = str(tmp_path / "applab.db")
+    owner, guest, ((first_env, _app), (second_env, _app2)) = make_old_database(path)
+    factory = create_session_factory(path)
+    try:
+        assert {"first_conversation_id", "first_conversation_opened"} <= columns_of(factory, "environments")
+        with session_scope(factory) as db:
+            github = db.get(ConnectionSettings, owner)
+            assert (github.git_kind, github.git_host, github.git_token) == ("github", "git.example.test", "token-github")
+            assert (github.git_user_name, github.git_user_email) == ("太郎", "taro@example.test")
+            gitlab = db.get(ConnectionSettings, guest)
+            assert (gitlab.git_kind, gitlab.git_host, gitlab.git_token) == ("gitlab", "gitlab.example.test", "token-gitlab")
+            for environment_id in (first_env, second_env):
+                environment = db.get(Environment, environment_id)
+                assert environment.first_conversation_id is None
+                assert environment.first_conversation_opened is False
+                assert environment.name.startswith("env-")
+        # トークンの無い接続設定を保存できる
+        with session_scope(factory) as db:
+            db.get(ConnectionSettings, guest).git_token = None
+        with session_scope(factory) as db:
+            assert db.get(ConnectionSettings, guest).git_token is None
+        # 種類があって名前の無い行は、移したあとも制約で断られる
+        with pytest.raises(IntegrityError):
+            with session_scope(factory) as db:
+                db.get(ConnectionSettings, owner).git_user_name = None
+    finally:
+        engine_of(factory).dispose()
+
+
+def test_旧い形のDBの移し替えは移したものの名前を返し_ログに出す(tmp_path, caplog):
+    import logging
+
+    from applab.database import migrate_schema_on_startup
+    from sqlalchemy import create_engine
+
+    path = str(tmp_path / "applab.db")
+    make_old_database(path)
+    engine = create_engine(f"sqlite:///{path}")
+    try:
+        with caplog.at_level(logging.INFO, logger="applab"):
+            migrated = migrate_schema_on_startup(engine)
+        assert migrated == [
+            "published_apps",
+            "nas_mounts",
+            "connection_settings",
+            "environments.first_conversation_id",
+            "environments.first_conversation_opened",
+        ]
+        assert any("DB の形を移し替えました: " in record.getMessage() for record in caplog.records)
+        assert migrate_schema_on_startup(engine) == []
+    finally:
+        engine.dispose()
+
+
 def test_2回目の起動では移し替えをしない(tmp_path):
-    from applab.database import migrate_schema_for_production
+    from applab.database import migrate_schema_on_startup
 
     path = str(tmp_path / "applab.db")
     make_old_database(path)
@@ -250,16 +336,16 @@ def test_2回目の起動では移し替えをしない(tmp_path):
     engine_of(first).dispose()
     second = create_session_factory(path)
     try:
-        assert migrate_schema_for_production(engine_of(second)) == []
+        assert migrate_schema_on_startup(engine_of(second)) == []
         assert count(second, PublishedApp) == 2
     finally:
         engine_of(second).dispose()
 
 
 def test_新しいDBでは移し替えをしない(sessions):
-    from applab.database import migrate_schema_for_production
+    from applab.database import migrate_schema_on_startup
 
-    assert migrate_schema_for_production(engine_of(sessions)) == []
+    assert migrate_schema_on_startup(engine_of(sessions)) == []
 
 
 def test_移し替えに失敗したらDBは書き換え前のまま(tmp_path, monkeypatch):
@@ -283,12 +369,45 @@ def test_移し替えに失敗したらDBは書き換え前のまま(tmp_path, m
 
     monkeypatch.setattr(database, "CreateTable", Broken)
     with pytest.raises(Exception):
-        database.migrate_schema_for_production(engine)
+        database.migrate_schema_on_startup(engine)
     from sqlalchemy import inspect as sa_inspect
 
     inspector = sa_inspect(engine)
     assert "production_id" not in {column["name"] for column in inspector.get_columns("published_apps")}
     assert "published_apps_migrating" not in inspector.get_table_names()
+    assert "first_conversation_id" not in {column["name"] for column in inspector.get_columns("environments")}
     with engine.begin() as connection:
         assert connection.execute(text("SELECT count(*) FROM published_apps")).scalar() == 2
+        definition = connection.execute(
+            text("SELECT sql FROM sqlite_master WHERE name = 'connection_settings'")
+        ).scalar()
+        assert "git_token is not null" in " ".join(definition.lower().split())
+    engine.dispose()
+
+
+def test_接続設定と環境の移し替えの途中で失敗してもDBは書き換え前のまま(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy import inspect as sa_inspect
+
+    import applab.database as database
+
+    path = str(tmp_path / "applab.db")
+    make_old_database(path)
+    engine = create_engine(f"sqlite:///{path}")
+    monkeypatch.setattr(
+        database,
+        "ENVIRONMENT_ADDED_COLUMNS",
+        (("first_conversation_id", "TEXT"), ("first_conversation_opened", "BROKEN NOT NULL")),
+    )
+    with pytest.raises(Exception):
+        database.migrate_schema_on_startup(engine)
+    inspector = sa_inspect(engine)
+    assert "production_id" not in {column["name"] for column in inspector.get_columns("published_apps")}
+    assert "first_conversation_id" not in {column["name"] for column in inspector.get_columns("environments")}
+    with engine.begin() as connection:
+        definition = connection.execute(
+            text("SELECT sql FROM sqlite_master WHERE name = 'connection_settings'")
+        ).scalar()
+        assert "git_token is not null" in " ".join(definition.lower().split())
+        assert connection.execute(text("SELECT count(*) FROM connection_settings")).scalar() == 2
     engine.dispose()
