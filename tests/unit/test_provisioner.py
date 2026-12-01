@@ -1002,3 +1002,73 @@ def test_再開と作り直しではcloneもプロジェクトの登録もせず
     assert len(clone_calls(platform)) == clones
     assert "create_project" not in [call[0] for call in platform.ui.calls[before:]]
     assert platform.row(environment_id)["warning_project"] is True
+
+
+# ---- 最初の会話の識別子の記録と、接続設定の Git の値の読み取り ----
+
+
+def test_初回の作成で会話の識別子が返ったら記録する(platform, owner):
+    environment_id = platform.create_environment(owner, "with-set", SET_NAME)
+    row = platform.row(environment_id)
+    assert row["first_conversation_id"] == platform.ui.session_id
+    assert row["first_conversation_opened"] is False
+
+
+@pytest.mark.parametrize("method", ["create_api_key", "start_conversation"])
+def test_最初の会話を始められなければ識別子を記録しない(platform, owner, method):
+    platform.ui.errors[method] = ClaudecodeuiError("時間切れ")
+    environment_id = platform.create_environment(owner, "with-set", SET_NAME)
+    assert platform.row(environment_id)["first_conversation_id"] is None
+
+
+def test_最初の指示文が無いセットとセットを選ばない環境では識別子を記録しない(platform, owner):
+    no_set = platform.create_environment(owner, "no-set")
+    assert platform.row(no_set)["first_conversation_id"] is None
+    del platform.git.files["first-prompt.md"]
+    no_prompt = platform.create_environment(owner, "no-prompt", SET_NAME)
+    assert platform.row(no_prompt)["first_conversation_id"] is None
+
+
+def test_再開と作り直しでは識別子と開いたかを書き換えない(platform, owner):
+    environment_id = platform.create_environment(owner, "with-set", SET_NAME)
+    platform.set_row(environment_id, first_conversation_opened=True)
+    platform.ui.session_id = "session-0002"
+    resumed(platform, owner, environment_id)
+    add_mount(platform, environment_id)
+    row = platform.row(environment_id)
+    assert (row["state"], row["first_conversation_id"], row["first_conversation_opened"]) == (
+        "running",
+        "session-0001",
+        True,
+    )
+
+
+def test_種類がGitHubなら行に別のホスト名があってもコンテナのGIT_HOSTはgithub_comでcloneのトークンはgithub_comだけ(platform, owner):
+    from applab.database import session_scope
+    from applab.models import ConnectionSettings
+
+    platform.services.connection_settings.save(
+        owner, {"ai_mode": "subscription", **GIT_SETTINGS, "git_kind": "github", "git_host": ""}
+    )
+    with session_scope(platform.services.sessions) as db:
+        db.get(ConnectionSettings, owner).git_host = "git.test:8443"
+    first = create_with_repository(platform, owner, "https://github.com/team/app.git", name="appg")
+    environment = platform.docker.specs[platform.container(first)].environment
+    assert (environment["GIT_KIND"], environment["GIT_HOST"]) == ("github", "github.com")
+    assert [name for name in clone_calls(platform)[0].environment if name.startswith("GIT_CONFIG")]
+    create_with_repository(platform, owner, "https://git.test:8443/team/app.git", name="appo")
+    other = clone_calls(platform)[1].environment
+    assert not [name for name in other if name.startswith("GIT_CONFIG")]
+    assert "glpat-clone-token-7777" not in repr(other)
+
+
+def test_トークンが無ければコンテナのGIT_TOKENは空でcloneにヘッダーを付けない(platform, owner):
+    platform.services.connection_settings.save(
+        owner, {"ai_mode": "subscription", **GIT_SETTINGS, "git_token": ""}
+    )
+    environment_id = create_with_repository(platform, owner, "https://git.test:8443/team/app.git")
+    environment = platform.docker.specs[platform.container(environment_id)].environment
+    assert environment["GIT_HOST"] == "git.test:8443"
+    assert environment["GIT_TOKEN"] == ""
+    assert not [name for name in clone_calls(platform)[0].environment if name.startswith("GIT_CONFIG")]
+    assert platform.row(environment_id)["state"] == "running"

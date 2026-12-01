@@ -24,6 +24,7 @@ from applab.database import session_scope
 from applab.errors import DomainError
 from applab.models import ConnectionSettings, Environment
 from applab.services.app_folder import APP_FOLDER_NAME, WORKTREES_FOLDER_NAME, AppFolder
+from applab.services.connection_settings import read_git_connection
 from applab.services.git_remote import build_git_token_environment, describe_clone_failure
 from applab.services.nas_mount_specs import prepare_nas_mount_specs
 from applab.services.shares import ShareService
@@ -140,7 +141,9 @@ class EnvironmentProvisioner:
         失敗は警告にとどめる。初回の作成では、作業フォルダと worktree のフォルダを作り、リポジトリの URL が
         あれば claudecodeui の起動を待ったあとに作業フォルダへ clone する。claudecodeui に利用者を登録したあと、
         画面の言語を書き込み（失敗しても動作ログに出すだけで続ける）、作業フォルダをプロジェクトとして登録し、
-        最初の会話を作業フォルダで始める。
+        最初の会話を作業フォルダで始める。会話の識別子が返ったら、終わりの書き込みで環境の行に記録する
+        （再開と作り直しでは、最初の会話の識別子と開いたかの記録を書き換えない）。持ち主の接続設定の Git の
+        値は、接続設定の Git の値の読み取りで決めてから、コンテナの指定とリポジトリの clone に渡す。
 
         Args:
             environment_id: 環境の番号。
@@ -176,7 +179,7 @@ class EnvironmentProvisioner:
         obsolete_volumes: Sequence[str],
         ui_language: str,
         repository_url: str,
-    ) -> dict[str, bool]:
+    ) -> dict[str, Any]:
         settings = self._settings
         with session_scope(self._sessions) as db:
             environment = db.get(Environment, environment_id)
@@ -188,11 +191,23 @@ class EnvironmentProvisioner:
             subnet_index = environment.subnet_index
             had_first_warning = environment.warning_first_conversation
             connection = db.get(ConnectionSettings, environment.owner_id)
-            connection_values = (
+            connection_values: dict[str, Any] = (
                 {column.name: getattr(connection, column.name) for column in ConnectionSettings.__table__.columns}
                 if connection is not None
                 else {}
             )
+            if connection is not None:
+                # Git の値は接続設定の Git の値の読み取りで決める（GitHub なら github.com、トークンが無ければ空）
+                git = read_git_connection(connection)
+                connection_values.update(
+                    {
+                        "git_kind": git["kind"] or None,
+                        "git_host": git["host"],
+                        "git_token": git["token"],
+                        "git_user_name": git["user_name"],
+                        "git_user_email": git["user_email"],
+                    }
+                )
             internal_token = environment.internal_token
             mounts = [(m.id, m.nas_path, m.target_path, m.read_only) for m in environment.nas_mounts]
 
@@ -262,7 +277,7 @@ class EnvironmentProvisioner:
             logger.error("環境 %d の NAS に接続できませんでした", environment_id)
 
         first_conversation_failed = had_first_warning
-        warnings: dict[str, bool] = {}
+        warnings: dict[str, Any] = {}
         if first:
             first_conversation_failed = False
             if repository_url:
@@ -282,13 +297,15 @@ class EnvironmentProvisioner:
             if first_prompt:
                 try:
                     model = connection_values.get("ai_model") if connection_values.get("ai_mode") == "endpoint" else None
-                    self.start_first_conversation(
+                    session_id = self.start_first_conversation(
                         client,
                         token,
                         first_prompt,
                         model=model or None,
                         project_path=self._app_folder.app_dir(environment_name),
                     )
+                    if session_id:
+                        warnings["first_conversation_id"] = session_id
                 except ClaudecodeuiError as error:
                     logger.error("環境 %d の最初の会話を開始できませんでした: %s", environment_id, type(error).__name__)
                     first_conversation_failed = True
