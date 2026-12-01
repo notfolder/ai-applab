@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     production_cpus_default: int = Field(default=1, ge=1)
     production_memory_max: int = Field(default=4, ge=1)
     production_cpus_max: int = Field(default=2, ge=1)
+    # テストだけで変える秒数（本番では既定の 60 のまま使う）
+    monitor_interval_seconds: int = Field(default=60, ge=1, le=60, strict=True)
+    notification_retry_wait_seconds: int = Field(default=60, ge=1, le=60, strict=True)
+    startup_wait_unit_seconds: int = Field(default=60, ge=1, le=60, strict=True)
 
     # 環境変数（.env）
     public_host: str = "localhost"

@@ -877,3 +877,15 @@ def test_種類がGitHubなら作成とリリースの確かめにgithub_comと�
     add_app(ctx, production_id)
     release(ctx)
     assert seen == [("github.com", "token-0001"), ("github.com", "token-0001")]
+
+
+def test_起動の確認で待つ秒数は起動を待つ時間に設定の単位を掛けたもの(ctx, running):
+    ctx.platform.settings.startup_wait_unit_seconds = 30
+    release(ctx, COMMIT_1)
+    _target, wait = ctx.probe.calls[0]
+    assert wait == 2 * 30
+    ctx.service.set_startup_wait(ctx.owner, ctx.environment_id, 5)
+    ctx.probe.calls.clear()
+    release(ctx, COMMIT_2)
+    _target, wait = ctx.probe.calls[0]
+    assert wait == 5 * 30

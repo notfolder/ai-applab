@@ -108,8 +108,8 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
         environment_options["spawn"] = overrides["spawn"]
     environment_service = EnvironmentService(sessions, settings, provisioner, skill_sets, **environment_options)
 
-    notifier_options = {"retry_wait": overrides["retry_wait"]} if "retry_wait" in overrides else {}
-    notifier = NotificationService(sessions, settings, mail_client=overrides.get("mail"), **notifier_options)
+    retry_wait = overrides["retry_wait"] if "retry_wait" in overrides else settings.notification_retry_wait_seconds
+    notifier = NotificationService(sessions, settings, mail_client=overrides.get("mail"), retry_wait=retry_wait)
     probe = overrides.get("probe") or AppProbe()
     relay_records = RelayRecordStore(sessions)
     production_provisioner = ProductionProvisioner(sessions, settings, docker, nas, **timing)
@@ -129,8 +129,8 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
     if "relay_port" in overrides:
         relay_options["port"] = overrides["relay_port"]
     relay = RelayServer(sessions, RelayPolicy(), relay_records, production_provisioner.relay_socket, **relay_options)
-    monitor_options = {"interval": overrides["monitor_interval"]} if "monitor_interval" in overrides else {}
-    monitor = ProductionMonitor(sessions, settings, probe, notifier, relay_records, **monitor_options)
+    interval = overrides["monitor_interval"] if "monitor_interval" in overrides else settings.monitor_interval_seconds
+    monitor = ProductionMonitor(sessions, settings, probe, notifier, relay_records, interval=interval)
 
     users = UserService(sessions, hasher, shares, environment_service, productions=productions)
     connection_settings = ConnectionSettingsService(sessions)

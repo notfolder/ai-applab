@@ -29,3 +29,11 @@ production_cpus_default: 1
 # 持ち主が変えられる本番環境の上限の最大値
 production_memory_max: 4
 production_cpus_max: 2
+
+# 次の 3 つは秒数（1〜60 の整数）。テストだけで変える。本番では変えない
+# 本番環境の監視の間隔
+monitor_interval_seconds: 60
+# 通知のメールを送り直すまでに待つ秒数
+notification_retry_wait_seconds: 60
+# 起動を待つ時間の 1 分を何秒として待つか
+startup_wait_unit_seconds: 60

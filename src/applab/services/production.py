@@ -730,7 +730,7 @@ class ProductionService:
             targets = [
                 (self._settings.production_container(production_id), app.internal_port) for app in production.apps
             ]
-            wait_seconds = production.startup_wait_minutes * 60
+            wait_seconds = production.startup_wait_minutes * self._settings.startup_wait_unit_seconds
         if started and has_current and targets:
             started = self._probe.wait_for_startup(targets, wait_seconds)
         logger.info("本番環境 %d の起動の確認: %s", production_id, "起動した" if started else "起動しなかった")

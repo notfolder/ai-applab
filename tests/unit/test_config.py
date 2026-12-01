@@ -306,3 +306,33 @@ def test_本番環境のコンテナとネットワークと保存領域の名�
     assert settings.production_container(4) == "lab-prod-4"
     assert settings.production_network(4) == "lab-prod-4-net"
     assert settings.production_nas_volume(4, 2) == "lab-prod-4-nas-2"
+
+
+def test_テストだけで変える3つの秒数の既定は60(tmp_path):
+    settings = Settings.load(str(tmp_path / "none.yaml"))
+    assert settings.monitor_interval_seconds == 60
+    assert settings.notification_retry_wait_seconds == 60
+    assert settings.startup_wait_unit_seconds == 60
+
+
+def test_3つの秒数は設定ファイルから読む(tmp_path):
+    path = tmp_path / "settings.yaml"
+    path.write_text(
+        "monitor_interval_seconds: 6\nnotification_retry_wait_seconds: 1\nstartup_wait_unit_seconds: 60\n",
+        encoding="utf-8",
+    )
+    settings = Settings.load(str(path))
+    assert settings.monitor_interval_seconds == 6
+    assert settings.notification_retry_wait_seconds == 1
+    assert settings.startup_wait_unit_seconds == 60
+
+
+@pytest.mark.parametrize(
+    "name", ["monitor_interval_seconds", "notification_retry_wait_seconds", "startup_wait_unit_seconds"]
+)
+@pytest.mark.parametrize("value", ["0", "61", "-1", "1.5", "'30'", "abc", "true"])
+def test_3つの秒数は1から60の整数だけ(tmp_path, name, value):
+    path = tmp_path / "settings.yaml"
+    path.write_text(f"{name}: {value}\n", encoding="utf-8")
+    with pytest.raises(ValidationError):
+        Settings.load(str(path))

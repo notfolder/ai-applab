@@ -4,7 +4,7 @@
 
 | DS-ID | 修飾名 | 備考 |
 |---|---|---|
-| `DS-MD-MAIN` | `src/applab/main.py` | 基盤の入口。API と画面の配信を組み立て、起動時の初期化と整合を呼ぶ |
+| `DS-MD-MAIN` | `src/applab/main.py` | 基盤の入口。API と画面の配信を組み立て（差し替えの指定が無ければ、監視の間隔と通知のメールの送り直しの待ち時間を設定から渡す）、起動時の初期化と整合を呼ぶ |
 | `DS-MD-CONFIG` | `src/applab/config.py` | 設定の読み込み |
 | `DS-MD-DATABASE` | `src/applab/database.py` | DB への接続、テーブルの作成、旧い形の DB の移し替え（本番環境の参照、接続設定の制約、環境の最初の会話の列） |
 | `DS-MD-MODELS` | `src/applab/models.py` | データクラス |
@@ -297,7 +297,7 @@
 | `DS-FN-DELETE-PRODUCTION` | `src/applab/services/production.py::ProductionService.delete_production` | 関数 |
 | `DS-FN-STOP-PRODUCTIONS-OF-USER` | `src/applab/services/production.py::ProductionService.stop_productions_of_user` | 関数 |
 | `DS-FN-BEGIN-PRODUCTION-OPERATION` | `src/applab/services/production.py::ProductionService.begin_production_operation` | 関数 |
-| `DS-FN-FINISH-WITH-STARTUP-CHECK` | `src/applab/services/production.py::ProductionService.finish_with_startup_check` | 関数 |
+| `DS-FN-FINISH-WITH-STARTUP-CHECK-IN-WAIT-UNITS` | `src/applab/services/production.py::ProductionService.finish_with_startup_check` | 関数 |
 | `DS-FN-RECONCILE-PRODUCTIONS-ON-STARTUP` | `src/applab/services/production.py::ProductionService.reconcile_productions_on_startup` | 関数 |
 | `DS-MD-RELAY-RECORD-STORE` | `src/applab/services/relay_records.py` | 中継の記録 |
 | `DS-CL-RELAY-RECORD-STORE` | `src/applab/services/relay_records.py::RelayRecordStore` | クラス |
@@ -385,7 +385,7 @@
 | `DS-SC-PRODUCTION-DOTENV-ITEMS-TABLE` | `src/applab/models.py::ProductionDotenvItem` | データクラス |
 | `DS-SC-RELAY-RECORDS-TABLE` | `src/applab/models.py::RelayRecord` | データクラス |
 | `DS-FN-MIGRATE-SCHEMA-ON-STARTUP` | `src/applab/database.py::migrate_schema_on_startup` | 関数 |
-| `DS-SC-SETTINGS-FILE-WITH-PRODUCTION` | `src/applab/config.py::Settings` | 設定ファイルと .env の項目（本番環境の上限、本番環境用のアドレスの範囲、メールの設定を含む） |
+| `DS-SC-SETTINGS-FILE-WITH-INTERVALS` | `src/applab/config.py::Settings` | 設定ファイルと .env の項目（本番環境の上限、本番環境用のアドレスの範囲、メールの設定、監視の間隔、通知のメールの送り直しの待ち時間、起動を待つ時間の単位を含む） |
 | `DS-MD-GIT-REMOTE` | `src/applab/services/git_remote.py` | 作業フォルダのリポジトリのリモートの URL の検査、ホストの比べ方、アクセストークンの渡し方、clone の失敗の理由 |
 | `DS-FN-VALIDATE-REPOSITORY-URL` | `src/applab/services/git_remote.py::validate_repository_url` | 関数 |
 | `DS-FN-MATCH-GIT-HOST` | `src/applab/services/git_remote.py::match_git_host` | 関数 |
