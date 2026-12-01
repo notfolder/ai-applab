@@ -11,6 +11,7 @@ from applab.config import Settings
 from applab.database import session_scope
 from applab.errors import DomainError, invalid, share_failed
 from applab.models import AppViewer, ConnectionSettings, Environment, SharePermission, User
+from applab.services.app_folder import APP_FOLDER_NAME
 from applab.services.environments import EnvironmentService
 from applab.services.notifications import NotificationService
 from applab.services.shares import ShareService
@@ -20,7 +21,7 @@ logger = logging.getLogger("applab.owner_transfer")
 NO_ENVIRONMENT = "その環境はありません"
 NO_USER = "その利用者は登録されていません"
 SAME_NAME = "新しい持ち主に同じ名前の環境があります"
-NO_ADDRESS = "新しい持ち主が接続設定にメールアドレスを登録していません"
+NO_GIT_AND_ADDRESS = "新しい持ち主が接続設定に Git の接続先とメールアドレスを登録していません"
 ADMIN_ONLY = "この操作は管理者だけができます"
 TRANSFER_STATES = ("running", "stopped", "error")
 
@@ -76,8 +77,8 @@ class OwnerTransferService:
         if same is not None:
             raise invalid(SAME_NAME, "username")
         connection = db.get(ConnectionSettings, new_owner.id)
-        if connection is None or not connection.git_user_email:
-            raise invalid(NO_ADDRESS, "username")
+        if connection is None or not connection.git_kind or not connection.git_user_email:
+            raise invalid(NO_GIT_AND_ADDRESS, "username")
         return new_owner
 
     # ---- 持ち主の変更 ----
@@ -88,8 +89,8 @@ class OwnerTransferService:
         """管理者が、利用者の環境の持ち主を変える。
 
         新しい持ち主を確かめ、環境の操作を始め、SMB 共有を元の名前で消し、持ち主と共有の権限を付け替えて
-        開ける人に新しい持ち主を足し、SMB 共有を新しい名前で足す。作業フォルダの ``.env`` から ``APPLAB_`` で
-        始まる行を消し、操作を終えてから、稼働中なら環境を作り直し、新しい持ち主に知らせる。
+        開ける人に新しい持ち主を足し、SMB 共有を新しい名前で足す。作業フォルダの直下の ``.env`` から ``APPLAB_``
+        で始まる行を消し、操作を終えてから、稼働中なら環境を作り直し、新しい持ち主に知らせる。
 
         Args:
             admin_username: 変える管理者のユーザー名（知らせに書く）。
@@ -221,13 +222,14 @@ class OwnerTransferService:
     # ---- .env の APPLAB_ の行 ----
 
     def dotenv_path(self, environment_id: int) -> str:
-        """作業フォルダの ``.env`` の場所（基盤から見た場所）。"""
-        return os.path.join(self._settings.workspaces_dir, str(environment_id), ".env")
+        """作業フォルダの直下の ``.env`` の場所（基盤から見た場所。作業フォルダの保存領域の ``環境の番号/app/.env``）。"""
+        return os.path.join(self._settings.workspaces_dir, str(environment_id), APP_FOLDER_NAME, ".env")
 
     def remove_applab_variables_from_dotenv(self, environment_id: int) -> Optional[int]:
-        """作業フォルダの ``.env`` から、名前が ``APPLAB_`` で始まる行だけを消して書き戻す。
+        """作業フォルダの直下の ``.env`` から、名前が ``APPLAB_`` で始まる行だけを消して書き戻す。
 
-        名前は ``=`` の前の前後の空白を取り除いたもの（行頭の ``export `` も取り除いて見る）。ファイルが無ければ
+        worktree の中の ``.env`` は読まない（``applab`` は作業フォルダの直下の ``.env`` だけを読むため）。停止中の
+        環境でも行う。名前は ``=`` の前の前後の空白を取り除いたもの（行頭の ``export `` も取り除いて見る）。ファイルが無ければ
         何もしない。持ち主とファイルの権限はそのまま残す。
 
         Args:

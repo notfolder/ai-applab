@@ -14,6 +14,7 @@ from applab.errors import DomainError, forbidden, invalid, unauthenticated
 from applab.models import ConnectionSettings, Environment, ProductionEnvironment, PublishedApp, User
 from applab.services.connection_settings import ConnectionSettingsService
 from applab.services.environments import EnvironmentService
+from applab.services.git_remote import validate_repository_url
 from applab.services.nas_mounts import NasMountService
 from applab.services.provisioner import EnvironmentProvisioner
 from applab.services.published_apps import PublishedAppService
@@ -278,21 +279,25 @@ class SettingsCommandService:
 
     # ---- 環境の作成、停止、削除 ----
 
-    def create_environment(self, caller: dict[str, Any], name: Any, set_name: Any) -> dict[str, Any]:
+    def create_environment(
+        self, caller: dict[str, Any], name: Any, set_name: Any, repository_url: Any = None
+    ) -> dict[str, Any]:
         """呼び出した環境の画面と同じ言語で、持ち主の新しい環境の作成を受け付ける。
 
         Args:
             caller: ``resolve_command_caller`` の結果。
             name: 環境の名前。
             set_name: セットの名前。選ばなければ空。
+            repository_url: 作業フォルダへ clone するリポジトリの URL。空なら clone しない。
 
         Returns:
             作成中の環境。
         """
         self.environments.validate_name(name)
+        validate_repository_url(repository_url)
         language = self.provisioner.read_ui_language(caller["environment_id"])
         result: dict[str, Any] = self.environments.create_environment(
-            caller["owner_id"], name, set_name, ui_language=language
+            caller["owner_id"], name, set_name, ui_language=language, repository_url=repository_url
         )
         return result
 

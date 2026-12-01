@@ -144,6 +144,32 @@ class ClaudecodeuiClient:
         if body.get("success") is not True:
             raise ClaudecodeuiError("claudecodeui が利用者の設定を書き換えませんでした")
 
+    def create_project(self, token: str, path: str, display_name: str) -> dict[str, Any]:
+        """フォルダをプロジェクトとして登録する。
+
+        Args:
+            token: 画面のトークン。
+            path: プロジェクトにするフォルダの場所（環境の中の場所）。
+            display_name: 表示の名前。
+
+        Returns:
+            登録したプロジェクト（応答の ``project``。``projectId``、``path``、``displayName`` を含む）。
+
+        Raises:
+            ClaudecodeuiError: 応答の状態が 2xx でない（同じ場所が登録済みなら 409）、``success`` が真でない、
+                つながらない、応答が無いとき。
+        """
+        body = self._request(
+            "POST",
+            "/api/projects/create-project",
+            json={"path": path, "customName": display_name},
+            headers=self._bearer(token),
+        )
+        project = body.get("project")
+        if body.get("success") is not True or not isinstance(project, dict):
+            raise ClaudecodeuiError("claudecodeui がプロジェクトを登録しませんでした")
+        return project
+
     def start_conversation(
         self,
         api_key: str,

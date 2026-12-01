@@ -1,7 +1,8 @@
 """リリースの中身の取り出しと、本番環境の中の docker compose。
 
-環境の作業フォルダの Git から指定のコミットの中身を取り出して本番環境の保存領域に置き、
-本番環境のコンテナの中で docker compose を動かす。Docker の操作は連携ライブラリを通す。
+環境の作業フォルダ（``/workspace/<環境の名前>``）の Git から指定のコミットの中身を取り出して本番環境の保存領域に
+置き、本番環境のコンテナの中で docker compose を動かす。作業フォルダの ``git`` は AppFolder を通し、
+Docker の操作は連携ライブラリを通す。
 """
 
 import logging
@@ -16,22 +17,19 @@ from docker_client import DockerClient, DockerError, ExecResult
 
 from applab.config import Settings
 from applab.errors import invalid
+from applab.services.app_folder import ENVIRONMENT_USER, AppFolder
 
 logger = logging.getLogger("applab.releases")
 
-ENVIRONMENT_USER = "node"
-WORKSPACE_PATH = "/workspace"
 APP_PATH = "/srv/applab/app/current"
 ENV_FILE_PATH = "/srv/applab/env/.env"
 COMPOSE_PROJECT = "app"
 COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
-COMMIT_PATTERN = re.compile(r"^(?!-)[A-Za-z0-9._/~^-]{1,100}$")
 FULL_COMMIT_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 SERVICE_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 RELEASE_TIMEOUT_SECONDS = 1800
 CHANGE_TIMEOUT_SECONDS = 600
 
-NOT_REPOSITORY = "作業フォルダが Git リポジトリではありません"
 NO_COMMIT = "そのコミットはありません"
 NO_ENV_EXAMPLE = ".env.example がありません"
 NO_COMPOSE_FILE = "compose のファイルがありません"
@@ -81,11 +79,13 @@ class ReleaseManager:
     Args:
         settings: 基盤の設定。
         docker: Docker の連携ライブラリ。
+        app_folder: 作業フォルダの場所と ``git`` の実行。空なら設定と Docker の連携ライブラリから作る。
     """
 
-    def __init__(self, settings: Settings, docker: DockerClient) -> None:
+    def __init__(self, settings: Settings, docker: DockerClient, app_folder: Optional[AppFolder] = None) -> None:
         self._settings = settings
         self._docker = docker
+        self._app_folder = app_folder or AppFolder(settings, docker)
 
     # ---- 場所 ----
 
@@ -99,48 +99,33 @@ class ReleaseManager:
 
     # ---- リリースの前の確かめ ----
 
-    def _git(self, environment_id: int, *args: str) -> ExecResult:
-        return self._docker.exec_in_container(
-            self._settings.environment_container(environment_id),
-            ["git", "-C", WORKSPACE_PATH, *args],
-            user=ENVIRONMENT_USER,
-        )
+    def check_release_source(
+        self, environment_id: int, environment_name: str, commit: str, dotenv_names: set[str]
+    ) -> ReleaseCheck:
+        """解決済みのコミットの中身と作業フォルダで、リリースの前の確かめの手順 7〜10 を行う。
 
-    def check_release_source(self, environment_id: int, commit: Optional[str], dotenv_names: set[str]) -> ReleaseCheck:
-        """環境の作業フォルダの Git で、リリースする版を確かめる。
-
-        作業フォルダが Git リポジトリの最上位か、コミットがあるか、``.env.example`` と compose のファイルが
-        あるかを順に確かめ、本番の ``.env`` に無い項目の名前と、コミットしていない変更があるかを返す。
+        ``.env.example`` と compose のファイルがコミットの直下にあるかを順に確かめ、本番の ``.env`` に無い項目の
+        名前と、作業フォルダにコミットしていない変更があるかを返す。
 
         Args:
             environment_id: 稼働中の環境の番号。
-            commit: リリースするコミット。空なら ``HEAD``。
+            environment_name: 環境の名前。
+            commit: リモートの既定のブランチに含まれると確かめた 40 文字のコミット。
             dotenv_names: 本番の ``.env`` の項目の名前。
 
         Returns:
             確かめの結果。
 
         Raises:
-            DomainError: 作業フォルダが Git リポジトリでない、コミットが無い、``.env.example`` か
-                compose のファイルが無いとき。
+            DomainError: コミットの形式が違う、``.env.example`` か compose のファイルが無いとき。
         """
-        inside = self._git(environment_id, "rev-parse", "--is-inside-work-tree")
-        top = self._git(environment_id, "rev-parse", "--show-toplevel")
-        if (
-            inside.exit_code != 0
-            or inside.output.strip() != "true"
-            or top.exit_code != 0
-            or top.output.strip() != WORKSPACE_PATH
-        ):
-            raise invalid(NOT_REPOSITORY, "commit")
-        reference = (commit or "").strip() or "HEAD"
-        if not COMMIT_PATTERN.match(reference):
+        if not FULL_COMMIT_PATTERN.match(commit or ""):
             raise invalid(NO_COMMIT, "commit")
-        resolved = self._git(environment_id, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{reference}^{{commit}}")
-        full = resolved.output.strip()
-        if resolved.exit_code != 0 or not FULL_COMMIT_PATTERN.match(full):
-            raise invalid(NO_COMMIT, "commit")
-        listing = self._git(environment_id, "ls-tree", "--name-only", full)
+
+        def git(*args: str) -> ExecResult:
+            return self._app_folder.run_git(environment_id, environment_name, list(args))
+
+        listing = git("ls-tree", "--name-only", commit)
         if listing.exit_code != 0:
             raise invalid(NO_COMMIT, "commit")
         names = {line.strip() for line in listing.output.splitlines() if line.strip()}
@@ -148,25 +133,27 @@ class ReleaseManager:
             raise invalid(NO_ENV_EXAMPLE, "commit")
         if not names.intersection(COMPOSE_FILES):
             raise invalid(NO_COMPOSE_FILE, "commit")
-        example = self._git(environment_id, "show", f"{full}:.env.example")
+        example = git("show", f"{commit}:.env.example")
         if example.exit_code != 0:
             raise invalid(NO_ENV_EXAMPLE, "commit")
         missing = [name for name in parse_env_example_names(example.output) if name not in dotenv_names]
-        status = self._git(environment_id, "status", "--porcelain")
+        status = git("status", "--porcelain")
         uncommitted = status.exit_code == 0 and bool(status.output.strip())
-        return ReleaseCheck(commit=full, missing=missing, uncommitted=uncommitted)
+        return ReleaseCheck(commit=commit, missing=missing, uncommitted=uncommitted)
 
     # ---- 中身を置く ----
 
-    def place_release_content(self, environment_id: int, production_id: int, commit: str) -> None:
+    def place_release_content(self, environment_id: int, environment_name: str, production_id: int, commit: str) -> None:
         """指定のコミットの中身を取り出し、本番環境の保存領域で今の版と前の版を入れ替える。
 
-        ``git archive`` の出力を ``app/incoming.tar`` に書き出し、``tarfile`` の ``data`` の扱いで
+        環境の利用者として作業フォルダ（``/workspace/<環境の名前>``）で ``git archive`` を実行し、
+        出力を ``app/incoming.tar`` に書き出し、``tarfile`` の ``data`` の扱いで
         ``app/incoming/`` に展開して tar を消す。``app/previous/`` を消し、``app/current/`` を
         ``app/previous/`` に、``app/incoming/`` を ``app/current/`` に名前を変える。
 
         Args:
             environment_id: 環境の番号。
+            environment_name: 環境の名前。
             production_id: 本番環境の番号。
             commit: 40 文字のコミット。
 
@@ -185,7 +172,7 @@ class ReleaseManager:
                 ["git", "archive", "--format=tar", commit],
                 archive,
                 user=ENVIRONMENT_USER,
-                workdir=WORKSPACE_PATH,
+                workdir=self._app_folder.app_dir(environment_name),
             )
         except (DockerError, OSError) as error:
             raise ReleaseError(f"中身を取り出せませんでした: {type(error).__name__}") from error

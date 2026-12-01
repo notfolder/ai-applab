@@ -44,6 +44,17 @@
 
 テストで作ったコンテナは削除した。
 
+プロジェクトの登録と worktree の接続テスト（2026-11-30 23:10〜23:15、評価用のイメージ 1.37.11 から作った使い捨てのコンテナ。評価用コンテナには触っていない。GitHub issue #5 の要件の確かめ）:
+
+| 確かめたこと | 方法 | 結果 |
+|---|---|---|
+| `/workspace` を root の持ち物にしても起動するか | `/workspace` を root の持ち物（利用者は書き込めない）にし、`/workspace/appx` と `/workspace/appx-worktrees` だけを利用者の持ち物にして、`WORKSPACES_ROOT=/workspace` で起動する | 起動した |
+| API でフォルダをプロジェクトとして登録できるか | 画面のトークンを付けて、プロジェクトの作成の API に `/workspace/appx` と表示の名前を送る | できた。一覧に表示の名前で出た |
+| worktree を作れるか | worktree の作成の API に、登録したプロジェクトとブランチ名を送る | できた。`/workspace/appx-worktrees/feature-a` に作られ、「appx · feature-a」というプロジェクトとして登録された |
+| `/workspace` の直下に書き込めないか | 利用者として `/workspace` にファイルを作り、`/workspace` の下に clone する | どちらも「Permission denied」で失敗した |
+
+テストで作ったコンテナは削除した。
+
 ## 4. オペレーション一覧
 
 | オペレーション名 | エンドポイント | メソッド | 主要パラメータ | レスポンス概要 |
@@ -56,6 +67,7 @@
 | ログイン | `/api/auth/login` | POST | ユーザー名、パスワード | 画面のトークン（有効期間 7 日） |
 | API キーの作成 | `/api/settings/api-keys` | POST | キーの名前。画面のトークンを `Authorization` ヘッダーで送る | 作った API キー |
 | 初回の案内の完了 | `/api/user/complete-onboarding` | POST | なし。画面のトークンを `Authorization` ヘッダーで送る | 成功したか |
+| プロジェクトの作成 | `/api/projects/create-project` | POST | フォルダの場所（`path`）、表示の名前（`customName`）。画面のトークンを `Authorization` ヘッダーで送る | 成功したか（`success`）、登録したプロジェクト（`project`。識別子 `projectId`、場所 `path`、表示の名前 `displayName`）。同じ場所が既に登録されていると 409 を返す |
 
 ## 5. 連携先のデータ構造
 

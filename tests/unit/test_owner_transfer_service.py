@@ -92,7 +92,7 @@ def test_断る理由の全種類と順(ctx):
     # メールアドレスが無い
     d = platform.add_user("user-d")
     assert error_of(lambda: service.transfer_environment_owner("admin", a, environment_id, "user-d")).message == (
-        "新しい持ち主が接続設定にメールアドレスを登録していません"
+        "新しい持ち主が接続設定に Git の接続先とメールアドレスを登録していません"
     )
     # ほかの操作を実行中
     email(platform, d)
@@ -159,6 +159,30 @@ def test_envのAPPLABの行だけを消してほかは残す(ctx):
     with open(path, encoding="utf-8") as handle:
         assert handle.read() == "# 秘密\nAPP_MODE=production\nMY_APPLAB_X=1\n# APPLAB_COMMENT=keep\n\nAPPLAB=keep\n"
     assert os.stat(path).st_mode & 0o777 == 0o640
+
+
+def test_envの場所は作業フォルダの直下でworktreeの中のenvは読まない(ctx):
+    platform, service, _notifier, a, b, environment_id = ctx
+    root = os.path.join(platform.settings.workspaces_dir, str(environment_id))
+    assert service.dotenv_path(environment_id) == os.path.join(root, "app", ".env")
+    worktree_env = os.path.join(root, "worktrees", "feature-a", ".env")
+    os.makedirs(os.path.dirname(worktree_env), exist_ok=True)
+    with open(worktree_env, "w", encoding="utf-8") as handle:
+        handle.write("APPLAB_AI_KEY=sk-worktree\n")
+    service.transfer_environment_owner("admin", a, environment_id, "user-b")
+    with open(worktree_env, encoding="utf-8") as handle:
+        assert handle.read() == "APPLAB_AI_KEY=sk-worktree\n"
+
+
+def test_停止中の環境でもenvのAPPLABの行を消す(ctx):
+    platform, service, _notifier, a, b, environment_id = ctx
+    platform.services.environments.stop_environment(a, environment_id)
+    path = service.dotenv_path(environment_id)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("APPLAB_AI_KEY=sk-old\nAPP_MODE=1\n")
+    service.transfer_environment_owner("admin", a, environment_id, "user-b")
+    with open(path, encoding="utf-8") as handle:
+        assert handle.read() == "APP_MODE=1\n"
 
 
 def test_envが無ければ何もしない(ctx):

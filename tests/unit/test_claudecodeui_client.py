@@ -223,3 +223,42 @@ def test_失敗の文言にパスワードとトークンを入れない():
     with pytest.raises(ClaudecodeuiError) as agent_error:
         client.start_conversation("ck_secret_key", "/workspace", "指示")
     assert "ck_secret_key" not in str(agent_error.value)
+
+
+# ---- プロジェクトの作成 ----
+
+
+def test_プロジェクトの作成は本文とトークンを送り登録したプロジェクトを返す():
+    project = {"projectId": "p-1", "path": "/workspace/appx", "displayName": "appx"}
+    recorder = Recorder(body={"success": True, "project": project})
+    assert client_with(recorder).create_project("screen-token", "/workspace/appx", "appx") == project
+    assert recorder.last.method == "POST"
+    assert recorder.last.url.path == "/api/projects/create-project"
+    assert recorder.last.headers["Authorization"] == "Bearer screen-token"
+    assert recorder.json() == {"path": "/workspace/appx", "customName": "appx"}
+
+
+def test_同じ場所が登録済みの409はエラーにする():
+    recorder = Recorder(status=409, body={"success": False, "error": "already exists"})
+    with pytest.raises(ClaudecodeuiError):
+        client_with(recorder).create_project("screen-token", "/workspace/appx", "appx")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"success": False, "project": {"projectId": "p-1"}},
+        {"project": {"projectId": "p-1"}},
+        {"success": True},
+        {"success": True, "project": "p-1"},
+    ],
+)
+def test_successが真でないか応答にプロジェクトが無ければエラーにする(body):
+    with pytest.raises(ClaudecodeuiError):
+        client_with(Recorder(body=body)).create_project("screen-token", "/workspace/appx", "appx")
+
+
+def test_プロジェクトの作成でつながらなければエラーにする():
+    recorder = Recorder(error=httpx.ConnectError("refused"))
+    with pytest.raises(ClaudecodeuiError):
+        client_with(recorder).create_project("screen-token", "/workspace/appx", "appx")

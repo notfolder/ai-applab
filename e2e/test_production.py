@@ -13,22 +13,30 @@ from conftest import (
     PASSWORD,
     STACK,
     Api,
+    app_path,
     applab,
     body_text,
     clear_mail,
     client,
     commit_production_app,
     create_environment,
+    create_app_repository,
     create_production,
+    ensure_pushed_workspace,
+    git_with_token,
     mail_text,
     production_container,
     production_of,
+    push_to_default_branch,
     register_address,
+    run_in_app_git,
     run_in_environment,
     run_in_production,
     run_on_nas,
     set_basic_dotenv,
+    set_origin,
     stack_container,
+    stop_environment,
     unique,
     wait_for_mail,
     wait_production,
@@ -40,21 +48,26 @@ ACCEPTED = "依頼を受け付けました"
 
 
 def test_production_creation(make_user: Callable[..., dict[str, str]], login: Callable[..., Any]) -> None:
-    """本番環境を作れ、数とメールアドレスの規則が効くこと。"""
+    """本番環境を作れ、数と、Git の接続先とメールアドレスの規則が効くこと。"""
     owner = make_user("pcreate")
     api = Api(owner["username"], PASSWORD)
     x = create_environment(api, unique("x"))
     y = create_environment(api, unique("y"))
+    # 前提: X と Y の作業フォルダは、E2E の Git サーバーのリポジトリの既定のブランチに push 済み
+    #   （Git の接続先を登録する前なので、テストがヘッダーを付けた git push で行う）
+    ensure_pushed_workspace(x["id"])
+    ensure_pushed_workspace(y["id"])
     page = login(owner)
-    # 1. メールアドレスが無いと作れない
+    # 1. Git の接続先とメールアドレスが無いと作れない
     page.goto(f"{BASE}/environments/{x['id']}")
     page.get_by_test_id("production-create").click()
     wait_until(
-        lambda: "接続設定にメールアドレスを登録してください" in page.get_by_test_id("production-error").inner_text(),
+        lambda: "接続設定に Git の接続先とメールアドレスを登録してください"
+        in page.get_by_test_id("production-error").inner_text(),
         15,
-        what="メールアドレスが無いときの理由",
+        what="Git の接続先とメールアドレスが無いときの理由",
     )
-    # 2. メールアドレスを登録して作る
+    # 2. E2E の Git サーバーの Git の接続先とメールアドレスを登録して作る
     register_address(api, f"{owner['username']}@example.com")
     page.get_by_test_id("production-create").click()
     wait_production(api, x["id"], "running", 180)
@@ -78,15 +91,15 @@ def test_production_creation(make_user: Callable[..., dict[str, str]], login: Ca
     code, out, err = applab(y["id"], "prod", "create")
     assert (code, out.strip()) == (0, ACCEPTED), out + err
     wait_production(api, y["id"], "running", 180)
-    # 7. 本番環境があるあいだはメールアドレスを消せない
+    # 7. 本番環境があるあいだは Git の接続先とメールアドレスを消せない
     page.goto(f"{BASE}/settings")
     page.get_by_test_id("settings-git-kind").select_option("")
     page.get_by_test_id("settings-save").click()
     wait_until(
-        lambda: "本番環境があるあいだは、メールアドレスを消せません"
+        lambda: "本番環境があるあいだは、Git の接続先とメールアドレスを消せません"
         in page.get_by_test_id("settings-error-git_user_email").inner_text(),
         15,
-        what="メールアドレスを消せない理由",
+        what="Git の接続先とメールアドレスを消せない理由",
     )
     assert "通知のメールの宛先にもなります" in page.get_by_test_id("settings-email-notice").inner_text()
 
@@ -108,7 +121,7 @@ def test_release(make_user: Callable[..., dict[str, str]], login: Callable[..., 
     code, _out, err = applab(x["id"], "prod", "release")
     assert (code, err.strip()) == (1, "本番の .env に次の項目がありません: DB_PASSWORD, DB_MAX_CONNECTIONS")
     # 3. 秘密と調整値
-    write_in_environment(x["id"], "/workspace/.env", "APPLAB_PROD_DB_PASSWORD=db-secret-pass-9876\n")
+    write_in_environment(x["id"], app_path(x["id"], ".env"), "APPLAB_PROD_DB_PASSWORD=db-secret-pass-9876\n")
     assert applab(x["id"], "prod", "env", "secret", "DB_PASSWORD")[0] == 0
     assert applab(x["id"], "prod", "env", "set", "DB_MAX_CONNECTIONS", "50")[0] == 0
     code, out, _err = applab(x["id"], "prod", "env", "list")
@@ -117,7 +130,7 @@ def test_release(make_user: Callable[..., dict[str, str]], login: Callable[..., 
     assert "DB_MAX_CONNECTIONS\t50" in out.splitlines()
     assert "db-secret-pass" not in out
     # 4. コミットしていない変更は含めない
-    write_in_environment(x["id"], "/workspace/notes.txt", "not committed\n")
+    write_in_environment(x["id"], app_path(x["id"], "notes.txt"), "not committed\n")
     code, out, _err = applab(x["id"], "prod", "release")
     assert (code, out.splitlines()) == (0, ["コミットしていない変更は含めていません", ACCEPTED])
     # 5. 稼働中になり、リリースした版が出る
@@ -131,7 +144,7 @@ def test_release(make_user: Callable[..., dict[str, str]], login: Callable[..., 
     text = page_text(viewer, app_url(detail) + "add?item=data-1")
     assert "version-1" in text and "data-1" in text
     # 7. 直してリリースし直す（コミットしていなかったファイルは片付ける）
-    run_in_environment(x["id"], "rm -f /workspace/notes.txt")
+    run_in_environment(x["id"], "rm -f notes.txt")
     second = commit_production_app(x["id"], "version-2")
     assert applab(x["id"], "prod", "release")[0] == 0
     wait_until(lambda: (production_of(api, x["id"])["current"] or {}).get("commit") == second, 60, what="版 2")
@@ -149,8 +162,9 @@ def test_release(make_user: Callable[..., dict[str, str]], login: Callable[..., 
     result = stack_container("applab").exec_run(["ls", "-a", f"/volumes/prod-state/{pid}/app/current"])
     listing = result.output.decode().split()
     assert ".env" not in listing and "notes.txt" not in listing
-    # 9. .env.example が無い版は出せない
+    # 9. .env.example が無い版は出せない（コミットしたあと既定のブランチに push してからリリースする）
     run_in_environment(x["id"], "git rm -q .env.example && git -c user.name=e2e -c user.email=e2e@example.test commit -q -m drop")
+    push_to_default_branch(x["id"])
     code, _out, err = applab(x["id"], "prod", "release")
     assert (code, err.strip()) == (1, ".env.example がありません")
 
@@ -344,8 +358,20 @@ def test_production_screen(make_user: Callable[..., dict[str, str]], login: Call
     page.get_by_test_id("dotenv-add").click()
     wait_until(lambda: "項目の名前は半角の英大文字、数字、下線にしてください" in page.get_by_test_id("dotenv-error").inner_text(),
                15, what="名前の規則の理由")
-    page.get_by_test_id("limit-memory").fill("3")
-    page.get_by_test_id("limit-wait").fill("4")
+    # 操作の実行中は画面が 3 秒ごとに詳細を取り直して入力欄を書き戻すので、取り直しが止まってから入れる
+    page.reload()
+    wait_until(lambda: page.get_by_test_id("prod-state").inner_text().strip() == "稼働中", 30, what="詳細画面")
+
+    def fill_limits() -> bool:
+        page.get_by_test_id("limit-memory").fill("3")
+        page.get_by_test_id("limit-wait").fill("4")
+        page.wait_for_timeout(1000)
+        return (page.get_by_test_id("limit-memory").input_value(), page.get_by_test_id("limit-wait").input_value()) == (
+            "3",
+            "4",
+        )
+
+    wait_until(fill_limits, 30, what="上限と起動を待つ時間の入力")
     page.get_by_test_id("limit-save").click()
     wait_production(api, x["id"], "running", 300, startup_wait_minutes=4)
     assert production_of(api, x["id"])["limits"]["memory_gb"] == 3
@@ -443,6 +469,7 @@ def test_common_skills_guide_production(make_user: Callable[..., dict[str, str]]
     assert code == 0, guide
     headings = [line[3:].strip() for line in guide.splitlines() if line.startswith("## ")]
     assert headings == [
+        "本番環境を作る前とリリースの前に、リモートの既定のブランチへ push する",
         "リリースの頼み方と結果の確かめ方",
         "本番の調整値は compose のファイルに変数で書く",
         ".env.example に項目の名前を書く",
@@ -464,3 +491,87 @@ def test_common_skills_guide_production(make_user: Callable[..., dict[str, str]]
     for text in ("applab prod", "--prod", "applab user transfer"):
         assert text in settings_skill, text
     assert re.search(r"本番のデータも消えます", settings_skill)
+
+
+def test_push_required_for_production(make_user: Callable[..., dict[str, str]], login: Callable[..., Any]) -> None:
+    """リモートの既定のブランチに push していなければ本番環境を作れず、既定のブランチにあるコミットだけを
+    リリースでき、前の版に戻すときは確かめないこと。"""
+    owner, api, _address = owner_with_address(make_user, "push")
+    x = create_environment(api, unique("x"))
+    y = create_environment(api, unique("y"))
+    stop_environment(api, y["id"])
+    repository = create_app_repository()
+    repository_name = repository.rsplit("/", 1)[-1]
+    # 1. 作業フォルダが空のまま applab prod create を実行する
+    code, _out, err = applab(x["id"], "prod", "create")
+    assert (code, err.strip()) == (1, "作業フォルダが Git リポジトリではありません"), err
+    # 2. git init してコミットし、origin を H 以外のホストにして実行する
+    first = commit_production_app(x["id"], "version-1", push=False)
+    set_origin(x["id"], "http://other.example.test/team/app.git")
+    code, _out, err = applab(x["id"], "prod", "create")
+    assert (code, err.strip()) == (1, "リモートのリポジトリが、接続設定の Git のホストと違います"), err
+    # 3. origin を R にして（push はせずに）実行する
+    set_origin(x["id"], repository)
+    code, _out, err = applab(x["id"], "prod", "create")
+    assert (code, err.strip()) == (1, "リモートの既定のブランチが分かりません。リモートのリポジトリに push してください"), err
+    # 4. main を R に push して実行する → 本番環境ができる
+    code, output = git_with_token(x["id"], "push -q origin HEAD:refs/heads/main")
+    assert code == 0, output
+    code, out, err = applab(x["id"], "prod", "create")
+    assert (code, out.strip()) == (0, ACCEPTED), out + err
+    wait_production(api, x["id"], "running", 180)
+    # 5. 停止中の Y を対象に実行する
+    code, _out, err = applab(x["id"], "prod", "create", "--env", y["name"])
+    assert (code, err.strip()) == (1, "環境を再開してから本番環境を作ってください"), err
+    # 6 と 7 の前に、本番の公開アプリと本番の .env の項目をそろえ、既定のブランチの版を 1 度リリースしておく
+    assert applab(x["id"], "app", "add", "web", "8000", "--prod")[0] == 0
+    set_basic_dotenv(x["id"])
+    assert applab(x["id"], "prod", "release")[0] == 0
+    wait_production(api, x["id"], "running", last_result="リリースしました")
+    assert production_of(api, x["id"])["current"]["commit"] == first
+    # 6. ブランチ feature-a にコミットして push し、そのコミットを指定してリリースする
+    code, output = run_in_environment(
+        x["id"],
+        "git switch -q -c feature-a && echo feature > feature.txt && git add feature.txt"
+        " && git -c user.name=e2e -c user.email=e2e@example.test commit -q -m feature && git rev-parse HEAD",
+    )
+    assert code == 0, output
+    feature = output.strip().splitlines()[-1]
+    code, output = git_with_token(x["id"], "push -q origin feature-a")
+    assert code == 0, output
+    code, _out, err = applab(x["id"], "prod", "release", "--commit", feature)
+    assert (code, err.strip()) == (1, "そのコミットはリモートの既定のブランチ（main）にありません"), err
+    # 7. 別の作業コピーから R の main に feature-a をマージして push し、--commit なしでリリースする
+    work = f"/tmp/{unique('merge')}"
+    code, output = run_in_app_git(
+        f"set -e; git clone -q /srv/git/{repository_name} {work}; cd {work};"
+        " git -c user.name=e2e -c user.email=e2e@example.test merge -q --no-ff origin/feature-a -m merge;"
+        f" git push -q origin HEAD:main; git rev-parse HEAD; rm -rf {work}"
+    )
+    assert code == 0, output
+    merged = output.strip().splitlines()[-1]
+    code, out, err = applab(x["id"], "prod", "release")
+    assert (code, out.strip()) == (0, ACCEPTED), out + err
+    wait_until(lambda: (production_of(api, x["id"])["current"] or {}).get("commit") == merged, 60, what="マージした版")
+    wait_production(api, x["id"], "running", last_result="リリースしました")
+    code, out, _err = applab(x["id"], "prod", "show")
+    assert f"今の版\t{merged}" in out and "リモートの既定のブランチ\tmain" in out.splitlines(), out
+    # 8. 本番環境の詳細画面のリリースの欄
+    page = login(owner)
+    page.goto(f"{BASE}/environments/{x['id']}/production")
+    wait_until(lambda: "リモートの既定のブランチ: main" in page.get_by_test_id("prod-default-branch").inner_text(), 30,
+               what="リモートの既定のブランチの表示")
+    assert "空ならリモートの既定のブランチの最新" in page.get_by_test_id("prod-commit-hint").inner_text()
+    # 9 と 10. H を止めてリリースすると接続できないと断られ、前の版に戻すは確かめずにできる
+    app_git = stack_container("app-git")
+    app_git.stop(timeout=10)
+    try:
+        code, _out, err = applab(x["id"], "prod", "release")
+        assert (code, err.strip()) == (1, "リモートのリポジトリに接続できませんでした"), err
+        code, out, err = applab(x["id"], "prod", "rollback", "--yes")
+        assert (code, out.strip()) == (0, ACCEPTED), out + err
+        wait_production(api, x["id"], "running", last_result="前の版に戻しました")
+        assert production_of(api, x["id"])["current"]["commit"] == first
+    finally:
+        app_git.start()
+        wait_until(lambda: run_in_app_git("test -d /srv/git")[0] == 0, 30, what="E2E の Git サーバーの再起動")

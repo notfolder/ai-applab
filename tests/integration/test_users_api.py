@@ -235,3 +235,37 @@ def test_再設定するパスワードが8文字未満なら400(platform, passw
     response = admin.post(f"/api/users/{user_id_of(admin, 'taro')}/reset-password", json={"password": password})
     assert_error(response, 400, "パスワードは 8 文字以上にしてください", "password")
     assert login(platform, "taro", USER_PASSWORD).status_code == 200
+
+
+# ---- 持ち主の変更（Git の接続先とメールアドレスの確かめ、作業フォルダの直下の .env） ----
+
+
+GIT_SETTINGS = {
+    "ai_mode": "subscription",
+    "git_kind": "gitlab",
+    "git_host": "git.test",
+    "git_token": "token-0001",
+    "git_user_name": "name",
+    "git_user_email": "jiro@example.test",
+}
+
+
+def test_持ち主の変更は新しい持ち主のGitの接続先とメールアドレスを確かめ作業フォルダの直下のenvからAPPLABの行を消す(platform):
+    import os
+
+    admin = platform.admin()
+    taro = platform.api_user("taro")
+    environment_id = taro.post("/api/environments", json={"name": "stock"}).json()["id"]
+    jiro = platform.api_user("jiro")
+    taro_id = user_id_of(admin, "taro")
+    url = f"/api/users/{taro_id}/environments/{environment_id}/transfer"
+    message = "新しい持ち主が接続設定に Git の接続先とメールアドレスを登録していません"
+    assert_error(admin.post(url, json={"username": "jiro"}), 400, message, "username")
+    dotenv = os.path.join(platform.settings.workspaces_dir, str(environment_id), "app", ".env")
+    with open(dotenv, "w", encoding="utf-8") as handle:
+        handle.write("APPLAB_AI_KEY=sk-taro-0001\nAPP_MODE=production\n")
+    assert jiro.put("/api/connection-settings", json=GIT_SETTINGS).status_code == 200
+    response = admin.post(url, json={"username": "jiro"})
+    assert response.status_code == 200, response.text
+    with open(dotenv, encoding="utf-8") as handle:
+        assert handle.read() == "APP_MODE=production\n"

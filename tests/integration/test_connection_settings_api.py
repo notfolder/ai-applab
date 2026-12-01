@@ -225,3 +225,37 @@ def test_項目の無い保存は400(platform, taro):
     assert taro.put(URL, json={}).status_code == 400
     assert taro.put(URL).status_code == 400
     assert stored(platform, taro) is None
+
+
+# ---- 本番環境があるあいだの Git の接続先とメールアドレス ----
+
+
+KEEP = "本番環境があるあいだは、Git の接続先とメールアドレスを消せません"
+
+
+def add_production(platform, client):
+    """本人の環境と、その本番環境の行を作る。"""
+    from applab.models import ProductionEnvironment
+
+    environment_id = client.post("/api/environments", json={"name": "stock"}).json()["id"]
+    with session_scope(platform.services.sessions) as db:
+        db.add(ProductionEnvironment(environment_id=environment_id, state="running", memory_gb=2, cpus=1, subnet_index=0))
+
+
+def test_本番環境があるあいだはGitの種類を空にする保存とメールアドレスを空にする保存を断る(platform, taro):
+    from conftest import assert_error
+
+    assert taro.put(URL, json=FULL).status_code == 200
+    add_production(platform, taro)
+    assert_error(taro.put(URL, json=ENDPOINT), 400, KEEP, "git_user_email")
+    assert_error(taro.put(URL, json={**FULL, "git_kind": ""}), 400, KEEP, "git_user_email")
+    assert_error(taro.put(URL, json={**FULL, "git_user_email": ""}), 400, "メールアドレスの形式が正しくありません")
+    assert stored(platform, taro)["git_kind"] == "gitlab"
+
+
+def test_本番環境があってもGitのホストの変更は通す(platform, taro):
+    assert taro.put(URL, json=FULL).status_code == 200
+    add_production(platform, taro)
+    response = taro.put(URL, json={**FULL, "git_host": "gitlab.example.test"})
+    assert response.status_code == 200, response.text
+    assert stored(platform, taro)["git_host"] == "gitlab.example.test"

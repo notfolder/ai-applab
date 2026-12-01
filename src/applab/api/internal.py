@@ -110,9 +110,12 @@ def create_environment(
     caller: dict[str, Any] = Depends(command_caller),
     services: SimpleNamespace = Depends(get_services),
 ) -> dict[str, Any]:
-    """持ち主の環境の作成を受け付ける。環境の画面の言語は、呼び出した環境の画面と同じにする。"""
+    """持ち主の環境の作成を受け付ける。環境の画面の言語は、呼び出した環境の画面と同じにする。
+
+    本文の ``repository_url``（空でもよい）があれば、作業フォルダへ clone するリポジトリの URL として渡す。
+    """
     result: dict[str, Any] = services.settings_command.create_environment(
-        caller, payload.get("name"), payload.get("set_name")
+        caller, payload.get("name"), payload.get("set_name"), payload.get("repository_url")
     )
     return result
 

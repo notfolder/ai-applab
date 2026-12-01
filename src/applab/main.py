@@ -31,6 +31,7 @@ from applab.api.dependencies import register_error_handlers
 from applab.config import ENVIRONMENT_UID, Settings
 from applab.database import create_session_factory
 from applab.security import IdentitySigner, PasswordHasher, SessionManager
+from applab.services.app_folder import AppFolder
 from applab.services.app_probe import AppProbe
 from applab.services.connection_settings import ConnectionSettingsService
 from applab.services.environments import EnvironmentService
@@ -47,6 +48,7 @@ from applab.services.published_apps import PublishedAppService
 from applab.services.relay import RelayPolicy, RelayServer
 from applab.services.relay_records import RelayRecordStore
 from applab.services.releases import ReleaseManager
+from applab.services.remote_branch import RemoteBranchChecker
 from applab.services.settings_command import SettingsCommandService
 from applab.services.shares import ShareService
 from applab.services.skill_sets import SkillSetService
@@ -97,7 +99,10 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
 
     shares = ShareService(sessions, docker, settings)
     skill_sets = SkillSetService(settings, git)
-    provisioner = EnvironmentProvisioner(sessions, settings, docker, claudecodeui, nas, skill_sets, shares, **timing)
+    app_folder = AppFolder(settings, docker)
+    provisioner = EnvironmentProvisioner(
+        sessions, settings, docker, claudecodeui, nas, skill_sets, shares, app_folder=app_folder, **timing
+    )
     environment_options = dict(timing)
     if "spawn" in overrides:
         environment_options["spawn"] = overrides["spawn"]
@@ -112,11 +117,12 @@ def build_services(settings: Settings, **overrides: Any) -> SimpleNamespace:
         sessions,
         settings,
         production_provisioner,
-        ReleaseManager(settings, docker),
+        ReleaseManager(settings, docker, app_folder),
         ProductionDotenvService(sessions, settings),
         probe,
         notifier,
         relay_records,
+        remote_branches=RemoteBranchChecker(app_folder),
         **environment_options,
     )
     relay_options = {key: overrides[key] for key in ("open_socket",) if key in overrides}

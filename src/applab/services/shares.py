@@ -11,6 +11,7 @@ from applab.config import Settings
 from applab.database import session_scope
 from applab.errors import invalid, share_failed
 from applab.models import Environment, SharePermission, User
+from applab.services.app_folder import APP_FOLDER_NAME
 
 logger = logging.getLogger("applab.shares")
 
@@ -91,6 +92,9 @@ class ShareService:
     def add_share(self, environment_id: int) -> None:
         """共有を足し、共有の権限の行から、接続できる利用者の一覧を設定する。
 
+        共有の場所は、SMB サーバーの中の作業フォルダの保存領域の ``/workspaces/環境の番号/app``（作業フォルダだけ。
+        worktree のフォルダは含めない）。
+
         Args:
             environment_id: 環境の番号。
         """
@@ -98,7 +102,8 @@ class ShareService:
             name, rows = self._share_of(db, environment_id)
             permissions = [(row.user.username, row.permission) for row in rows]
         self.remove_share(environment_id, name)
-        self._run(["net", "conf", "addshare", name, f"{SHARE_ROOT}/{environment_id}", "writeable=n", "guest_ok=n"])
+        path = f"{SHARE_ROOT}/{environment_id}/{APP_FOLDER_NAME}"
+        self._run(["net", "conf", "addshare", name, path, "writeable=n", "guest_ok=n"])
         for parameter, value in (
             ("force user", FORCE_USER),
             ("force group", FORCE_USER),

@@ -149,6 +149,7 @@ def test_環境の警告の既定は偽(sessions, env):
     with session_scope(sessions) as db:
         row = db.get(Environment, env)
         assert (row.warning_first_conversation, row.warning_nas, row.warning_docker) == (False, False, False)
+        assert row.warning_project is False
         assert row.busy_operation is None and row.error_message is None and row.ui_password is None
 
 

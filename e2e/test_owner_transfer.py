@@ -8,6 +8,7 @@ from conftest import (
     BASE,
     PASSWORD,
     Api,
+    app_path,
     applab,
     body_text,
     clear_mail,
@@ -32,7 +33,7 @@ def test_owner_transfer(make_user: Callable[..., dict[str, str]], login: Callabl
     x = create_environment(api_a, unique("x"))
     released_production(api_a, x["id"])
     run_in_environment(x["id"], "docker --context prod ps >/dev/null 2>&1 || true")
-    write_in_environment(x["id"], "/workspace/.env", "APPLAB_AI_KEY=sk-owner-a-key-0001\nAPP_MODE=production\n")
+    write_in_environment(x["id"], app_path(x["id"], ".env"), "APPLAB_AI_KEY=sk-owner-a-key-0001\nAPP_MODE=production\n")
     user_b = make_user("owner-b")
     api_b = Api(user_b["username"], PASSWORD)
     address_b = f"{user_b['username']}@example.com"
@@ -45,11 +46,15 @@ def test_owner_transfer(make_user: Callable[..., dict[str, str]], login: Callabl
     row = admin.get_by_test_id(f"owner-env-row-{x['name']}")
     row.wait_for()
     assert row.get_by_test_id("owner-env-production").inner_text().strip() == "本番環境あり"
-    # 1. メールアドレスの無い利用者には変えられない
+    # 1. Git の接続先とメールアドレスの無い利用者には変えられない
     row.get_by_test_id("transfer-input").fill(user_c["username"])
     row.get_by_test_id("transfer-submit").click()
-    wait_until(lambda: "新しい持ち主が接続設定にメールアドレスを登録していません" in row.get_by_test_id("transfer-error").inner_text(),
-               15, what="メールアドレスが無いときの理由")
+    wait_until(
+        lambda: "新しい持ち主が接続設定に Git の接続先とメールアドレスを登録していません"
+        in row.get_by_test_id("transfer-error").inner_text(),
+        15,
+        what="Git の接続先とメールアドレスが無いときの理由",
+    )
     # 2. B に変える
     row.get_by_test_id("transfer-input").fill(user_b["username"])
     row.get_by_test_id("transfer-submit").click()
@@ -64,8 +69,8 @@ def test_owner_transfer(make_user: Callable[..., dict[str, str]], login: Callabl
     assert detail["relay_records"]
     page_b.goto(f"{BASE}/environments/{x['id']}/production")
     wait_until(lambda: "稼働中" in page_b.get_by_test_id("prod-state").inner_text(), 30, what="本番環境の詳細画面")
-    # 4. .env の APPLAB_ の行が消え、アプリの変数は残り、共有は B の名前で B だけ
-    code, dotenv = run_in_environment(x["id"], "cat /workspace/.env")
+    # 4. 作業フォルダの直下の .env の APPLAB_ の行が消え、アプリの変数は残り、共有は B の名前で B だけ
+    code, dotenv = run_in_environment(x["id"], "cat " + app_path(x["id"], ".env"))
     assert code == 0
     assert "APPLAB_AI_KEY" not in dotenv and "APP_MODE=production" in dotenv
     share = f"{user_b['username']}-{x['name']}"

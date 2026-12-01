@@ -276,6 +276,10 @@ onBeforeUnmount(() => {
         環境 {{ environment.name }}（<span data-testid="detail-state">{{ stateLabel(environment.state) }}</span>）
       </h2>
 
+      <div v-if="environment.error_message" class="field-error section" data-testid="detail-error-message">
+        {{ environment.error_message }}
+      </div>
+
       <v-alert
         v-for="(warning, index) in environment.warnings"
         :key="index"
@@ -287,8 +291,6 @@ onBeforeUnmount(() => {
       >
         [警告] {{ warning }}
       </v-alert>
-
-      <div v-if="environment.error_message" class="field-error section">{{ environment.error_message }}</div>
 
       <!-- 公開アプリ -->
       <v-card class="section" variant="outlined">

@@ -58,24 +58,25 @@ flowchart LR
 ## 利用者の使い方
 
 1. 「個人設定」で、AI の接続方式（接続先の URL とキーを指定するか、月額契約にログインするか）と、Git の接続先を登録する。
-2. 「環境を作る」で、名前とセットを決めて環境を作る。稼働中になったら「開く」で環境の画面（claudecodeui）が開く。
+2. 「環境を作る」で、名前とセットを決めて環境を作る。既存のアプリの続きなら、「clone するリポジトリの URL」にリポジトリの URL を入れる（空なら空の環境を作る。`applab env create <名前> --repository <URL>` でも作れる）。接続設定の Git のホストと同じホストの HTTP か HTTPS の URL なら、接続設定のアクセストークンで clone する。稼働中になったら「開く」で環境の画面（claudecodeui）が開き、作業フォルダがプロジェクトとして登録されている。
+   - 作業フォルダは環境の中の `/workspace/<環境の名前>`、worktree のフォルダは `/workspace/<環境の名前>-worktrees`。どちらも作業フォルダの保存領域の中の、環境の番号のフォルダの下の別々のフォルダ（`app`、`worktrees`）。`/workspace` の直下には書き込めないので、claudecodeui の画面からの clone と新しいプロジェクトの作成は使えない。claudecodeui の worktree は使える。SMB 共有で見えるのは作業フォルダだけ。
 3. 環境の「詳細」で、公開アプリの登録（名前とポート番号）、開ける人の指定、SMB 共有の権限の指定を行う。
 4. NAS のフォルダは、環境の中で `applab nas add <NAS 側のフォルダ> /mnt/nas/<名前>` を実行して頼む（環境が作り直される）。
 5. 環境の中の AI に頼めば、AI が `applab` コマンドで、持ち主が画面でできる操作（公開アプリの登録と取り下げ、開ける人と SMB 共有の権限の指定、環境の作成・停止・再開・削除、NAS のマウント、接続設定とパスワードの変更、管理者なら利用者の管理）を、持ち主の立場で基盤に頼む。使い方は環境の中の共通のスキル `platform-settings` にあり、`applab` を引数なしで実行しても表示される。
-   - キー、アクセストークン、パスワードは、会話やコマンドの引数に書かず、アプリの Git リポジトリの最上位の `.env`（通常は作業フォルダ `/workspace` の直下の `.env`）に書き、`.gitignore` に `.env` を足す。変数の名前は `APPLAB_AI_KEY`、`APPLAB_GIT_TOKEN`、`APPLAB_CURRENT_PASSWORD`、`APPLAB_NEW_PASSWORD`、`APPLAB_TEMP_PASSWORD`。`.env` は SMB 共有には出ない。
-   - 1 つの環境では 1 つのアプリだけを作り、作業フォルダ（`/workspace`）そのものをアプリの Git リポジトリにする。2 つ目のアプリは別の環境で作る。
+   - キー、アクセストークン、パスワードは、会話やコマンドの引数に書かず、作業フォルダの直下の `.env`（`/workspace/<環境の名前>/.env`。worktree の中で実行しても、この `.env` を読む）に書き、`.gitignore` に `.env` を足す。変数の名前は `APPLAB_AI_KEY`、`APPLAB_GIT_TOKEN`、`APPLAB_CURRENT_PASSWORD`、`APPLAB_NEW_PASSWORD`、`APPLAB_TEMP_PASSWORD`。`.env` は SMB 共有には出ない。
+   - 1 つの環境では 1 つのアプリだけを作り、作業フォルダ（`/workspace/<環境の名前>`）そのものをアプリの Git リポジトリにする。2 つ目のアプリは別の環境で作る。
 6. NAS のマウントは、環境の詳細画面からも頼める（環境が作り直される）。
 
 ## 本番環境の使い方
 
 環境（開発兼検証環境）で直して確かめた版だけを、部門の人が使う本番環境に出す。本番環境は環境 1 つにつき 1 つまでで、入れ子の Docker と docker compose だけを持つ（claudecodeui、AI、Git の道具、作業フォルダは無い）。
 
-1. 作る: 環境の詳細画面の「本番環境を作る」か、環境の中で `applab prod create`。持ち主の接続設定にメールアドレス（通知のメールの宛先）が要る。
-2. 準備: アプリの compose のファイルを作業フォルダの直下に既定の名前（`compose.yaml` など）で置き、本番で要る項目の名前を `.env.example` に書く。本番の公開アプリを登録する（本番環境の詳細画面か `applab app add <名前> <ポート番号> --prod`）。本番の調整値は `applab prod env set <名前> <値>`、本番の秘密は作業フォルダの `.env` に `APPLAB_PROD_<名前>` を書いて `applab prod env secret <名前>` で置く。
-3. リリース: コミットしてから、本番環境の詳細画面の「リリース」か `applab prod release [--commit <コミット>]`。基盤が指定のコミットの中身を本番環境に置いて `docker compose up -d --build` で起動し、起動を待つ時間（既定 2 分）のあいだに本番の公開アプリが応答するかを確かめる。応答しなければ自動で前の版に戻す。本番のデータ（名前付きのボリューム）はリリースでも前の版に戻すでも残る。
+1. 作る: 作業フォルダのリポジトリのリモート `origin`（接続設定の Git のホストのリポジトリ）の既定のブランチに push してから、環境の詳細画面の「本番環境を作る」か、環境の中で `applab prod create`。持ち主の接続設定に Git の接続先とメールアドレス（通知のメールの宛先）が要る。基盤は環境の中で `origin` の最新を取り込み、リモートの既定のブランチにコミットがあるかを確かめる。
+2. 準備: アプリの compose のファイルを作業フォルダの直下に既定の名前（`compose.yaml` など）で置き、本番で要る項目の名前を `.env.example` に書く。本番の公開アプリを登録する（本番環境の詳細画面か `applab app add <名前> <ポート番号> --prod`）。本番の調整値は `applab prod env set <名前> <値>`、本番の秘密は作業フォルダの直下の `.env` に `APPLAB_PROD_<名前>` を書いて `applab prod env secret <名前>` で置く。
+3. リリース: コミットしてリモートの既定のブランチに push（マージリクエストでマージ）してから、本番環境の詳細画面の「リリース」か `applab prod release [--commit <コミット>]`。リリースできるのはリモートの既定のブランチにあるコミットだけで、コミットを指定しなければ既定のブランチの最新になる（既定のブランチの名前は詳細画面と `applab prod show` に出る）。前の版に戻すときは push 済みかを確かめない。基盤が指定のコミットの中身を本番環境に置いて `docker compose up -d --build` で起動し、起動を待つ時間（既定 2 分）のあいだに本番の公開アプリが応答するかを確かめる。応答しなければ自動で前の版に戻す。本番のデータ（名前付きのボリューム）はリリースでも前の版に戻すでも残る。
 4. 調べる: 環境の中の AI が `docker --context prod ps`、`logs`、`stats`、`exec` などで本番環境の Docker を調べる（基盤の本番の調査の中継を通る）。止める、消す、作るは断られ、`applab prod restart`、`stop`、`rollback` で頼む。中継を通した操作は記録され、`applab prod audit` と本番環境の詳細画面で見られる。
 5. 監視: 基盤が 1 分ごとに本番の公開アプリへ接続を試し、3 回続けて失敗したら「止まりました」、戻ったら「戻りました」のメールを持ち主に送る。起動しなかったリリースと本番の .env の変更の知らせもメールで届く。
-6. 持ち主の変更: 管理者が、利用者の管理画面の「環境」から、環境（と本番環境）の持ち主を別の利用者に変えられる。作業フォルダの `.env` の `APPLAB_` で始まる行は消える。
+6. 持ち主の変更: 管理者が、利用者の管理画面の「環境」から、環境（と本番環境）の持ち主を別の利用者に変えられる。新しい持ち主の接続設定に Git の接続先とメールアドレスが要る。作業フォルダの直下の `.env` の `APPLAB_` で始まる行は消える。
 
 ## 設定の変更
 
@@ -146,6 +147,37 @@ docker compose exec applab python -m applab.cli delete <持ち主のユーザー
 
 - ログは `docker compose logs applab` で見る。
 
+### 作業フォルダの置き方の変更のための作り直し
+
+作業フォルダを `/workspace` から `/workspace/<環境の名前>` に変えた版を入れるときに 1 回だけ、サーバーを管理する人が行う。既存の環境を新しい置き方へ移す機能は無いので、基盤のデータと環境を消して作り直す。
+
+1. 作業フォルダに残したいものがあれば、持ち主が先にリモートへ push する。
+2. 基盤、Caddy、SMB サーバーを止める。
+
+   ```
+   docker compose down
+   ```
+
+3. 環境と本番環境のコンテナ（`<プロジェクト名>-env-*`、`<プロジェクト名>-prod-*`）、そのネットワーク（`<プロジェクト名>-envnet-*`、`<プロジェクト名>-prod-*-net`）、NAS のマウントの保存領域（`<プロジェクト名>-nas-*`）を消す。消す前に `docker ps -a`、`docker network ls`、`docker volume ls` で中身を確かめる。
+
+   ```
+   docker ps -a --filter name=<プロジェクト名>-env- --filter name=<プロジェクト名>-prod- -q | xargs -r docker rm -f
+   docker network ls --filter name=<プロジェクト名>-envnet- --filter name=<プロジェクト名>-prod- -q | xargs -r docker network rm
+   docker volume ls --filter name=<プロジェクト名>-nas- -q | xargs -r docker volume rm
+   ```
+
+4. 5 つの保存領域（基盤のデータ、作業フォルダ、環境の状態、SMB サーバーの状態、本番環境）を消す。基盤のデータの中の DB の写しなど、残したいファイルがあれば先に取り出す。
+
+   ```
+   docker volume rm <プロジェクト名>-data <プロジェクト名>-workspaces <プロジェクト名>-env-state <プロジェクト名>-samba-state <プロジェクト名>-prod-state
+   ```
+
+5. 起動し、最初の管理者でログインして、利用者と接続設定と環境を作り直す（上の「起動方法」と「初期ユーザー」）。
+
+   ```
+   docker compose up -d --build
+   ```
+
 ## 障害のときの対応
 
 | 起きたこと | 対応 |
@@ -153,6 +185,9 @@ docker compose exec applab python -m applab.cli delete <持ち主のユーザー
 | 環境の詳細画面に「NAS に接続できませんでした」 | NAS を復旧し、持ち主が環境を停止して再開する |
 | 環境の詳細画面に「Docker を起動できませんでした」 | 持ち主が環境を停止して再開する。直らなければ `docker logs <環境のコンテナ>` を見る |
 | 環境の作成で「セットを取得できませんでした」 | `config/settings.yaml` の URL とアクセストークンを確かめる。エラーの環境は削除して作り直す |
+| 環境の一覧に「リポジトリを clone できませんでした: 理由」（環境はエラー） | 理由が認証の失敗なら、接続設定のアクセストークンとリポジトリを読む権限を確かめる。見つからないなら URL を確かめる。10 分を超えたなら、空の環境を作って作業フォルダで `git clone <URL> .` を実行する。エラーの環境を削除して作り直す。環境が稼働中になり、作業フォルダに clone した中身があれば復旧 |
+| 環境の詳細画面に「claudecodeui にプロジェクトを登録できませんでした」 | 持ち主が、環境の画面で `/workspace/<環境の名前>` をプロジェクトとして開く。環境の画面のプロジェクトの一覧に作業フォルダが出れば復旧 |
+| 本番環境の作成かリリースで「リモートのリポジトリに接続できませんでした」（基盤の動作ログにも出る） | 持ち主が、接続設定のアクセストークンと、環境から Git のホストに届くか（環境の中で `git fetch`）を確かめる。Git のホストが止まっているなら、戻るのを待つ（前の版に戻すは確かめないので使える）。もう一度の作成かリリースが受け付けられれば復旧 |
 | 環境が「作成中」のまま変わらない | `docker compose restart applab` を実行する。作成中のままの環境はエラーになるので、削除して作り直す |
 | 画面が開かない | `docker compose ps` で 3 つのサービスを確かめ、止まっていれば `docker compose up -d` を実行する |
 | この Mac で、環境から NAS に届かない | macOS の「ローカルネットワーク」で OrbStack の許可を切り替える |
@@ -179,7 +214,7 @@ docker compose --profile test run --rm unit pytest tests
 
 `.env` が無い場所では、E2E 用の値を使って `docker compose -p applab-e2e --env-file e2e/env.mock --profile test run --rm unit pytest tests` と実行できる。
 
-E2E テスト（mock モード。模擬の AI サーバー、模擬の Git サーバー、テスト用のメールサーバー（Mailpit）を使い、NAS を使うシナリオは選ばない）:
+E2E テスト（mock モード。模擬の AI サーバー、模擬の Git サーバー、E2E の Git サーバー、テスト用のメールサーバー（Mailpit）を使い、NAS を使うシナリオは選ばない）:
 
 ```
 docker compose -p applab-e2e --env-file e2e/env.mock --profile mock run --rm e2e pytest e2e -m "not real_only" --junitxml=e2e/results/e2e.xml
@@ -192,8 +227,10 @@ docker compose -p applab-e2e --env-file .env --env-file e2e/env.real --profile r
 ```
 
 - E2E は、本番と同じ compose の定義を、別のプロジェクト名（`applab-e2e`）、別のポート、別の保存領域で起動する。始めと終わりに、テスト用の基盤のデータと環境と本番環境をすべて消す。
+- どちらのモードでも、作業フォルダのリポジトリのリモートと clone するリポジトリは、E2E の Git サーバー（サービス `app-git`。`e2e/git-server/`。git 標準の配信機能 `git http-backend` を Basic 認証で動かす）に置く。サーバーのポート `APP_GIT_PORT`（既定 18096）に公開し、環境の中からは `host.docker.internal` で届く。テストのたびに使い捨てのリポジトリを作り、コンテナを消すと消える。
 - どちらのモードでも、通知のメールはテスト用のメールサーバー（Mailpit。サービス `mailpit`）に送り、テストが Mailpit の API で確かめる。`e2e/env.real` は `.env` の社内のメールサーバーの設定を上書きする。
-- 監視とメール、自動で前の版に戻すのシナリオは、要件の待ち時間をそのまま待つので、mock モードの全件は 60〜85 分かかる。
+- 監視とメール、自動で前の版に戻すのシナリオは、要件の待ち時間をそのまま待つので、mock モードの全件は 65〜95 分かかる。
+- コードを変えたら、先に E2E のイメージを作り直して起動し直す（`docker compose -p applab-e2e --env-file e2e/env.mock --profile mock build`、続けて `up -d caddy applab samba app-git`）。
 - real モードの前に、`.env` に次を書く。
   - `NAS_APP_FOLDER`: NAS の検証用フォルダ。テストは、その下にテストごとの名前のフォルダを作り、終わりに消す。
   - `E2E_SET_REPOSITORY_URL`: セットのリポジトリ。テストが新しい版を push できること。セットのリポジトリが決まるまでは、この Mac の中で本物の Git リポジトリを配信するコンテナを使う（`external/skill-set-repository/local/README.md`）。

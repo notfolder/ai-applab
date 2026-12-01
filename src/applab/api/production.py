@@ -16,7 +16,7 @@ def create_production(
     user: dict[str, Any] = Depends(get_current_user),
     services: SimpleNamespace = Depends(get_services),
 ) -> dict[str, Any]:
-    """本番環境の作成を受け付ける。"""
+    """本番環境の作成を受け付ける。リモートの既定のブランチに push 済みかを確かめてから作る。"""
     result: dict[str, Any] = services.productions.create_production(user["id"], environment_id)
     return result
 
@@ -27,7 +27,7 @@ def get_production(
     user: dict[str, Any] = Depends(get_current_user),
     services: SimpleNamespace = Depends(get_services),
 ) -> dict[str, Any]:
-    """本番環境の詳細を返す。"""
+    """本番環境の詳細を返す。リモートの既定のブランチの名前（``default_branch``）を含む。"""
     result: dict[str, Any] = services.productions.get_detail(user["id"], environment_id)
     return result
 
@@ -51,7 +51,7 @@ def release_production(
     user: dict[str, Any] = Depends(get_current_user),
     services: SimpleNamespace = Depends(get_services),
 ) -> dict[str, Any]:
-    """リリースを受け付ける。コミットが空なら最新。"""
+    """リリースを受け付ける。コミットが空ならリモートの既定のブランチの最新。"""
     result: dict[str, Any] = services.productions.release_production(user["id"], environment_id, payload.get("commit"))
     return result
 

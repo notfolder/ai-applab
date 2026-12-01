@@ -21,7 +21,7 @@ applab share set <ユーザー名> read|readwrite [--env <環境>]
 applab share remove <ユーザー名> [--env <環境>]
 applab env list
 applab env show [--env <環境>]
-applab env create <名前> [--set <セット>]
+applab env create <名前> [--set <セット>] [--repository <URL>]
 applab env stop [--env <環境>]
 applab env resume --env <環境>
 applab env delete [--env <環境>] [--yes]
@@ -61,6 +61,8 @@ applab prod audit [--env <環境>]
 - `applab app`、`applab viewer`、`applab nas` の操作に `--prod` を付けると、対象の環境の本番環境の公開アプリ、開ける人、NAS のマウントを指す（例: `applab app add web 8000 --prod`）。本番環境が無ければ「本番環境はありません」になる。
 - `applab prod` の操作は、`--env` を付けなければ、このコマンドを実行した環境の本番環境が対象になる。時間のかかる操作（作成、リリース、前の版に戻す、再起動、停止、再開、削除、本番の .env と上限の変更）は「依頼を受け付けました」と出して終わるので、`applab prod show` で状態と最後の結果を確かめる。本番環境の運用は、本番環境の運用のスキル（production-operations）を参照する。
 - `applab user transfer` は環境の持ち主を変える。持ち主が管理者のときだけできる。
+- `applab env create <名前> --repository <URL>` で、既存のリポジトリを作業フォルダへ clone した環境を作れる。clone に失敗すると環境はエラーになり、`applab env show` の「エラー」の行に理由が出る。
+- `applab prod show` には、リモートの既定のブランチ（リリースできるコミットのあるブランチ）の名前が出る。
 
 - 環境ごとの操作は `--env <環境の名前>` で対象の環境を選べる。付けなければ、このコマンドを実行した環境が対象になる。対象にできるのは持ち主の環境だけで、ほかの人の環境の名前を付けると「その環境はありません」になる。
 - `all` は「登録者全員」、`selected` は「指定した人だけ」。`read` は「読み取りだけ」、`readwrite` は「読み書き」。`endpoint` は「接続先を指定」、`subscription` は「月額契約にログイン」。`--kind none` は Git の接続先を未登録に戻す。
@@ -72,7 +74,7 @@ applab prod audit [--env <環境>]
 
 ## 秘密は .env に書く
 
-キー、アクセストークン、パスワードは、会話にもコマンドの引数にも書かない。アプリの Git リポジトリの最上位のフォルダ（通常は `/workspace`）の `.env` に、次の変数の名前で書く。`applab` は秘密が要る操作のときだけ、そこから読む。
+キー、アクセストークン、パスワードは、会話にもコマンドの引数にも書かない。作業フォルダの直下（/workspace/<環境の名前>/.env）に、次の変数の名前で書く。worktree の中で実行しても、作業フォルダの直下の .env を読む。`applab` は秘密が要る操作のときだけ、そこから読む。
 
 | 変数の名前 | 中身 | 使う操作 |
 |---|---|---|
@@ -101,11 +103,13 @@ applab prod audit [--env <環境>]
 
 ## 1 つの環境では 1 つのアプリだけを作る
 
-作業フォルダ（/workspace）そのものを、アプリの Git リポジトリにする。
+作業フォルダ（/workspace/<環境の名前>）そのものを、アプリの Git リポジトリにする。
 
 2 つ目のアプリは、別の環境を作って、そこで作る。
 
-- 既存のリポジトリを使うときは、作業フォルダに clone する（`git clone <URL> .`）。作業フォルダの下にアプリごとのフォルダは作らない。
+- 作業フォルダの場所は、環境変数 `APPLAB_APP_DIR` に入っている。
+- `/workspace` の直下には書き込めない（ファイルもフォルダも作れない）。書き込めるのは、作業フォルダと worktree のフォルダ（/workspace/<環境の名前>-worktrees）だけ。
+- 既存のリポジトリを使うときは、環境の作成でリポジトリの URL を指定するか（`applab env create <名前> --repository <URL>`）、空の作業フォルダで clone する（`git clone <URL> .`）。作業フォルダの下にアプリごとのフォルダは作らない。
 - 2 つ目のアプリを頼まれたら、持ち主に「別の環境を作ってください」と案内する。持ち主に頼まれたら、`applab env create <名前>` で作れる（`--set <セット>` でセットも選べる。選べるセットは `applab set list` で見る）。
 
 ## 利用者への質問の仕方

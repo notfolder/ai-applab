@@ -27,10 +27,14 @@ RUN npm install -g --no-audit --no-fund \
       @anthropic-ai/claude-code \
     && cloudcli --version
 
-# 環境の利用者（node、番号 1000）が入れ子の Docker を使えるようにする
+# 環境の利用者（node、番号 1000）が入れ子の Docker を使えるようにする。
+# /workspace は root の持ち物、権限 0755 にする（環境の利用者は直下に書き込めない）。
+# 作業フォルダ（/workspace/<環境の名前>）と worktree のフォルダは、基盤がマウントする
 RUN usermod -aG docker node \
     && mkdir -p /home/node /workspace /mnt/nas /usr/local/lib/applab \
-    && chown node:node /home/node /workspace
+    && chown node:node /home/node \
+    && chown root:root /workspace \
+    && chmod 0755 /workspace
 
 COPY tools/applab.py tools/applab_secrets.py /usr/local/lib/applab/
 COPY scripts/applab /usr/local/bin/applab

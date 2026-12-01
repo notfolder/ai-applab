@@ -31,7 +31,18 @@ def home_of(platform, environment_id):
 
 
 def workspace_of(platform, environment_id):
+    """作業フォルダの保存領域の中の、環境の番号のフォルダ（基盤から見た場所）。"""
     return os.path.join(platform.settings.workspaces_dir, str(environment_id))
+
+
+def app_of(platform, environment_id):
+    """作業フォルダ（基盤から見た場所）。"""
+    return os.path.join(workspace_of(platform, environment_id), "app")
+
+
+def worktrees_of(platform, environment_id):
+    """worktree のフォルダ（基盤から見た場所）。"""
+    return os.path.join(workspace_of(platform, environment_id), "worktrees")
 
 
 def read(path):
@@ -54,7 +65,10 @@ def add_mount(platform, environment_id, name="team", read_only=False):
 
 def test_初回の作成で保存領域にその環境のフォルダを作る(platform, owner):
     environment_id = platform.create_environment(owner)
-    assert os.path.isdir(workspace_of(platform, environment_id))
+    assert os.path.isdir(app_of(platform, environment_id))
+    assert os.path.isdir(worktrees_of(platform, environment_id))
+    assert os.listdir(app_of(platform, environment_id)) == []
+    assert os.listdir(worktrees_of(platform, environment_id)) == []
     assert os.path.isdir(home_of(platform, environment_id))
     assert os.path.isdir(os.path.join(platform.settings.env_state_dir, str(environment_id), "docker"))
 
@@ -70,7 +84,7 @@ def test_環境専用のネットワークを作りCaddyと基盤をつなぐ(pl
 def test_SMBサーバーに持ち主のユーザー名と環境の名前の共有を足す(platform, owner):
     environment_id = platform.create_environment(owner, "dev-env")
     share = platform.docker.shares["taro-dev-env"]
-    assert share["path"].endswith(f"/{environment_id}")
+    assert share["path"] == f"/workspaces/{environment_id}/app"
     assert share["valid users"] == "taro"
     assert share["write list"] == "taro"
     assert share["force user"] == "node"
@@ -120,9 +134,11 @@ def test_コンテナにはその環境のフォルダだけをマウントしDo
     environment_id = platform.create_environment(owner, "env-2")
     mounts = platform.docker.specs[platform.container(environment_id)].mounts
     by_target = {mount["Target"]: mount for mount in mounts}
-    assert set(by_target) == {"/workspace", "/home/node", "/var/lib/docker"}
-    assert by_target["/workspace"]["Source"] == platform.settings.workspaces_volume
-    assert by_target["/workspace"]["VolumeOptions"]["Subpath"] == str(environment_id)
+    assert set(by_target) == {"/workspace/env-2", "/workspace/env-2-worktrees", "/home/node", "/var/lib/docker"}
+    assert by_target["/workspace/env-2"]["Source"] == platform.settings.workspaces_volume
+    assert by_target["/workspace/env-2"]["VolumeOptions"]["Subpath"] == f"{environment_id}/app"
+    assert by_target["/workspace/env-2-worktrees"]["Source"] == platform.settings.workspaces_volume
+    assert by_target["/workspace/env-2-worktrees"]["VolumeOptions"]["Subpath"] == f"{environment_id}/worktrees"
     assert by_target["/home/node"]["Source"] == platform.settings.env_state_volume
     assert by_target["/home/node"]["VolumeOptions"]["Subpath"] == f"{environment_id}/home"
     assert by_target["/var/lib/docker"]["Source"] == platform.settings.env_state_volume
@@ -138,6 +154,7 @@ def test_環境変数で基盤のURLと合言葉を渡す(platform, owner):
     assert environment["APPLAB_ENV_TOKEN"] == platform.row(environment_id)["internal_token"]
     assert environment["APPLAB_PUBLIC_URL"] == "http://applab.test:8080"
     assert environment["APPLAB_RELAY_URL"] == "tcp://applab:2375"
+    assert environment["APPLAB_APP_DIR"] == "/workspace/dev-env"
     subnet_index = platform.row(environment_id)["subnet_index"]
     assert environment["APPLAB_ENV_SUBNET"] == platform.settings.subnet_for(subnet_index)
 
@@ -189,7 +206,13 @@ def test_NASの部署共通アカウントは環境の環境変数にもマウ�
 def test_初回の作成でclaudecodeuiに利用者を登録し初回の案内を完了にする(platform, owner):
     environment_id = platform.create_environment(owner)
     assert platform.ui.urls[0] == f"http://{platform.container(environment_id)}:3001"
-    assert platform.ui.names() == ["get_auth_status", "register_user", "complete_onboarding", "update_user_preferences"]
+    assert platform.ui.names() == [
+        "get_auth_status",
+        "register_user",
+        "complete_onboarding",
+        "update_user_preferences",
+        "create_project",
+    ]
     registered = platform.ui.calls[1]
     password = platform.row(environment_id)["ui_password"]
     assert registered == ("register_user", "taro", password)
@@ -308,7 +331,7 @@ def test_セットの中身を利用者の設定フォルダにだけ配置し�
     assert "workspace/README.md" in platform.git.files
     environment_id = platform.create_environment(owner, "with-set", SET_NAME)
     home = home_of(platform, environment_id)
-    workspace = workspace_of(platform, environment_id)
+    workspace = app_of(platform, environment_id)
     assert read(os.path.join(home, ".claude", "skills", "demo", "SKILL.md")) == "デモのスキル"
     assert os.listdir(workspace) == []
     assert not os.path.exists(os.path.join(home, "first-prompt.md"))
@@ -339,13 +362,14 @@ def test_最初の指示文があればAPIキーを作り計画だけの扱い�
         "register_user",
         "complete_onboarding",
         "update_user_preferences",
+        "create_project",
         "create_api_key",
         "start_conversation",
     ]
-    assert platform.ui.calls[4][1] == platform.ui.ui_token
-    _name, api_key, project_path, message, permission_mode, timeout = platform.ui.calls[5]
+    assert platform.ui.calls[5][1] == platform.ui.ui_token
+    _name, api_key, project_path, message, permission_mode, timeout = platform.ui.calls[6]
     assert api_key == platform.ui.api_key
-    assert project_path == "/workspace"
+    assert project_path == "/workspace/with-set"
     assert message == "要件を聞き取ってください"
     assert permission_mode == "plan"
     assert timeout == 120
@@ -650,7 +674,7 @@ def test_利用者の設定が壊れていたら空から始める(platform, own
 
 def test_再開しても作業フォルダの中身は残る(platform, owner):
     environment_id = platform.create_environment(owner)
-    note = os.path.join(workspace_of(platform, environment_id), "note.txt")
+    note = os.path.join(app_of(platform, environment_id), "note.txt")
     with open(note, "w", encoding="utf-8") as handle:
         handle.write("作業の記録")
     resumed(platform, owner, environment_id)
@@ -708,6 +732,7 @@ def test_削除の前の確認は確認用のスクリプトをコンテナの�
     executed = platform.docker.execs[-1]
     assert executed.container == platform.container(environment_id)
     assert executed.user == "node"
+    assert executed.command == ["applab-check-unsaved", "/workspace/dev-env", "/workspace/dev-env-worktrees"]
 
 
 @pytest.mark.parametrize(
@@ -794,3 +819,186 @@ def test_片付けは対象が無くても失敗しない(platform, owner):
     shutil.rmtree(os.path.join(platform.settings.env_state_dir, str(environment_id)))
     platform.services.environments.delete_environment(owner, environment_id, "dev-env")
     assert platform.row(environment_id) is None
+
+
+# ---- 作業フォルダ、リポジトリの clone、プロジェクトの登録 ----
+
+
+GIT_SETTINGS = {
+    "git_kind": "gitlab",
+    "git_host": "git.test:8443",
+    "git_token": "glpat-clone-token-7777",
+    "git_user_name": "Taro",
+    "git_user_email": "taro@applab.test",
+}
+
+
+def with_git(platform, owner):
+    platform.services.connection_settings.save(owner, {"ai_mode": "subscription", **GIT_SETTINGS})
+
+
+def create_with_repository(platform, owner, url, name="appx", set_name=None):
+    """環境の作成を受け付け、リポジトリの URL を付けて環境の用意を実行する。"""
+    platform.spawner.deferred = True
+    environment_id = platform.create_environment(owner, name, set_name)
+    platform.spawner.jobs.clear()
+    platform.spawner.deferred = False
+    platform.services.provisioner.run_provisioning(environment_id, True, repository_url=url)
+    platform.services.environments.end_operation(environment_id)
+    return environment_id
+
+
+def clone_calls(platform):
+    return [entry for entry in platform.docker.execs if "clone" in entry.command]
+
+
+def test_作業フォルダとworktreeのフォルダの持ち主を環境の利用者にする(platform, owner, monkeypatch):
+    owned = []
+    monkeypatch.setattr("applab.services.provisioner.chown_tree", lambda path: owned.append(path))
+    environment_id = platform.create_environment(owner)
+    assert workspace_of(platform, environment_id) in owned
+
+
+def test_リポジトリのURLがあれば環境の中で環境の利用者として作業フォルダへcloneする(platform, owner):
+    with_git(platform, owner)
+    url = "https://GIT.test/team/app.git"
+    environment_id = create_with_repository(platform, owner, url)
+    calls = clone_calls(platform)
+    assert len(calls) == 1
+    call = calls[0]
+    assert call.container == platform.container(environment_id)
+    assert call.user == "node"
+    assert call.command == [
+        "timeout", "--kill-after=10", "600",
+        "git", "-C", "/workspace/appx", "clone", "--", url, "/workspace/appx",
+    ]
+    import base64
+
+    header = "Authorization: Basic " + base64.b64encode(b"oauth2:glpat-clone-token-7777").decode()
+    assert call.environment == {
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_ALLOW_PROTOCOL": "http:https:ssh",
+        "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.extraHeader",
+        "GIT_CONFIG_VALUE_0": header,
+    }
+    assert platform.row(environment_id)["state"] == "running"
+
+
+@pytest.mark.parametrize(
+    "url", ["https://other.test/team/app.git", "git@git.test:team/app.git", "ssh://git@git.test/team/app.git"]
+)
+def test_違うホストやSSHのURLではトークンを渡さずにcloneする(platform, owner, url):
+    with_git(platform, owner)
+    create_with_repository(platform, owner, url)
+    environment = clone_calls(platform)[0].environment
+    assert not [name for name in environment if name.startswith("GIT_CONFIG")]
+    assert "glpat-clone-token-7777" not in repr(environment)
+
+
+def test_Gitの接続先が無ければトークンを渡さずにcloneする(platform, owner):
+    create_with_repository(platform, owner, "https://git.test/team/app.git")
+    environment = clone_calls(platform)[0].environment
+    assert not [name for name in environment if name.startswith("GIT_CONFIG")]
+
+
+def test_cloneはclaudecodeuiの起動を待ったあと利用者の登録の前に行う(platform, owner):
+    order = []
+    original = platform.docker.exec_in_container
+
+    def recording(name, command, user=None, environment=None):
+        if "clone" in command:
+            order.append(("clone", len(platform.ui.calls)))
+        return original(name, command, user, environment)
+
+    platform.docker.exec_in_container = recording
+    create_with_repository(platform, owner, "https://git.test/team/app.git")
+    (_, ui_calls_before_clone), = order
+    assert platform.ui.names()[:ui_calls_before_clone] == ["get_auth_status"]
+    assert "register_user" in platform.ui.names()
+
+
+def test_URLが無ければcloneしない(platform, owner):
+    platform.create_environment(owner)
+    assert clone_calls(platform) == []
+
+
+@pytest.mark.parametrize(
+    ("result", "reason"),
+    [
+        (
+            ExecResult(128, "fatal: repository 'https://git.test/none.git/' not found\n"),
+            "リポジトリが見つかりません。URL と読む権限を確かめてください",
+        ),
+        (
+            ExecResult(128, "fatal: Authentication failed for 'https://git.test/p.git/'\n"),
+            "認証に失敗しました。接続設定のアクセストークンと、リポジトリを読む権限を確かめてください",
+        ),
+        (ExecResult(124, ""), "10 分以内に終わりませんでした"),
+    ],
+)
+def test_cloneに失敗したら中身を消してエラーにし理由を記録する(platform, owner, result, reason):
+    def hook(_container, command):
+        if "clone" in command:
+            # 途中まで clone したものが残った状態を作る
+            app = app_of(platform, 1)
+            os.makedirs(os.path.join(app, ".git", "objects"), exist_ok=True)
+            with open(os.path.join(app, "partial.txt"), "w", encoding="utf-8") as handle:
+                handle.write("途中")
+            return result
+        return None
+
+    platform.docker.exec_hook = hook
+    environment_id = create_with_repository(platform, owner, "https://git.test/none.git")
+    assert environment_id == 1
+    row = platform.row(environment_id)
+    assert (row["state"], row["busy_operation"]) == ("error", None)
+    assert row["error_message"] == "リポジトリを clone できませんでした: " + reason
+    assert os.path.isdir(app_of(platform, environment_id))
+    assert os.listdir(app_of(platform, environment_id)) == []
+    assert "register_user" not in platform.ui.names()
+
+
+def test_cloneの失敗のログにトークンを出さない(platform, owner, caplog):
+    with_git(platform, owner)
+    platform.docker.exec_hook = lambda _c, command: ExecResult(128, "fatal: x\n") if "clone" in command else None
+    create_with_repository(platform, owner, "https://git.test/team/app.git")
+    assert "glpat-clone-token-7777" not in caplog.text
+    assert "Authorization" not in caplog.text
+    assert "https://git.test/team/app.git" in caplog.text
+
+
+def test_作業フォルダを表示の名前を環境の名前にしてプロジェクトとして登録する(platform, owner):
+    environment_id = platform.create_environment(owner, "appz")
+    assert ("create_project", platform.ui.ui_token, "/workspace/appz", "appz") in platform.ui.calls
+    assert platform.row(environment_id)["warning_project"] is False
+
+
+def test_プロジェクトの登録は画面の言語のあと最初の会話の前(platform, owner):
+    platform.create_environment(owner, "with-set", SET_NAME)
+    names = platform.ui.names()
+    assert names.index("update_user_preferences") < names.index("create_project") < names.index("create_api_key")
+
+
+def test_プロジェクトを登録できなくても警告を立てて稼働中にし最初の会話も始める(platform, owner, caplog):
+    platform.ui.errors["create_project"] = ClaudecodeuiError("claudecodeui がエラーを返しました（409）")
+    environment_id = platform.create_environment(owner, "with-set", SET_NAME)
+    row = platform.row(environment_id)
+    assert (row["state"], row["error_message"], row["warning_project"]) == ("running", None, True)
+    assert "start_conversation" in platform.ui.names()
+    assert "ClaudecodeuiError" in caplog.text
+
+
+def test_再開と作り直しではcloneもプロジェクトの登録もせず警告は前の値を残す(platform, owner):
+    platform.ui.errors["create_project"] = ClaudecodeuiError("claudecodeui がエラーを返しました（500）")
+    environment_id = create_with_repository(platform, owner, "https://git.test/team/app.git")
+    assert platform.row(environment_id)["warning_project"] is True
+    del platform.ui.errors["create_project"]
+    clones = len(clone_calls(platform))
+    before = len(platform.ui.calls)
+    resumed(platform, owner, environment_id)
+    add_mount(platform, environment_id)
+    assert len(clone_calls(platform)) == clones
+    assert "create_project" not in [call[0] for call in platform.ui.calls[before:]]
+    assert platform.row(environment_id)["warning_project"] is True

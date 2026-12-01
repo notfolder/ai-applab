@@ -1017,9 +1017,30 @@ def test_本番環境の作成と詳細と環境の名前での指定(platform, 
     assert environment_id
 
 
-def test_本番環境の作成はメールアドレスが無ければ断る(platform, inside, env):
+def test_本番環境の作成はGitの接続先とメールアドレスが無ければ断る(platform, inside, env):
     _environment_id, headers = env
-    assert_error(inside.post("/internal/production", headers=headers), 400, "接続設定にメールアドレスを登録してください")
+    assert_error(
+        inside.post("/internal/production", headers=headers), 400, "接続設定に Git の接続先とメールアドレスを登録してください"
+    )
+
+
+def test_本番環境の作成はpush済みでなければ画面と同じ文言で断る(platform, inside, prod_env):
+    _environment_id, headers = prod_env
+    del platform.docker.git_answers["commits"]["refs/remotes/origin/main"]
+    assert_error(
+        inside.post("/internal/production", headers=headers),
+        400,
+        "リモートの既定のブランチに push されていないため、本番環境を作れません",
+    )
+    platform.docker.git_answers["commits"]["refs/remotes/origin/main"] = "a" * 40
+    create_prod(inside, headers)
+
+
+def test_本番環境の詳細はリモートの既定のブランチの名前を返す(platform, inside, prod_env):
+    _environment_id, headers = prod_env
+    create_prod(inside, headers)
+    detail = inside.get("/internal/production", headers=headers).json()
+    assert detail["default_branch"] == {"name": "main"}
 
 
 def test_本番環境のAPIのエラーは画面と同じ文言(platform, inside, prod_env):
@@ -1168,7 +1189,7 @@ def test_持ち主の変更のエラーの全行(platform, inside, env, admin_he
     assert_error(transfer(inside, admin_headers, name="nothing"), 404, "その環境はありません")
     assert_error(transfer(inside, admin_headers, new_owner="nobody"), 400, "その利用者は登録されていません")
     jiro = platform.api_user("jiro")
-    assert_error(transfer(inside, admin_headers), 400, "新しい持ち主が接続設定にメールアドレスを登録していません")
+    assert_error(transfer(inside, admin_headers), 400, "新しい持ち主が接続設定に Git の接続先とメールアドレスを登録していません")
     jiro.put("/api/connection-settings", json={**GIT_SETTINGS, "git_user_email": "jiro@example.test"})
     jiro.post("/api/environments", json={"name": "dev-env"})
     assert_error(transfer(inside, admin_headers), 400, "新しい持ち主に同じ名前の環境があります")
@@ -1190,3 +1211,52 @@ def test_持ち主の変更の上限と実行中の断りと成功(platform, ins
     assert result.json()["owner"] == "jiro"
     assert platform.wait_for_mail()[-1][0] == "jiro@example.test"
     assert platform.mail.sent[-1][1].endswith("持ち主になりました")
+
+
+# ---- 環境の作成のリポジトリの URL ----
+
+
+@pytest.mark.parametrize(
+    ("url", "message"),
+    [
+        ("-x", "URL の形が正しくありません"),
+        ("https://exa mple.com/r.git", "URL の形が正しくありません"),
+        (
+            "https://user:token@example.com/r.git",
+            "URL に利用者名やトークンを入れないでください。アクセストークンは接続設定に登録してください",
+        ),
+        ("https://example.com/" + "a" * 481, "URL は 500 文字までにしてください"),
+    ],
+)
+def test_コマンドの環境の作成はリポジトリのURLの誤りを画面と同じ文言で断る(platform, taro, inside, env, url, message):
+    _environment_id, headers = env
+    response = inside.post("/internal/environments", json={"name": "appy", "repository_url": url}, headers=headers)
+    assert_error(response, 400, message, "repository_url")
+    assert [row["name"] for row in taro.get("/api/environments").json()] == ["dev-env"]
+
+
+def test_コマンドの環境の作成はリポジトリのURLを受け取ってcloneする(platform, taro, inside, env):
+    _environment_id, headers = env
+    url = "https://git.test/team/app.git"
+    response = inside.post("/internal/environments", json={"name": "appy", "repository_url": url}, headers=headers)
+    assert response.status_code == 200, response.text
+    clones = [args for _w, args in platform.docker.git_args() if args[:1] == ["clone"]]
+    assert clones == [["clone", "--", url, "/workspace/appy"]]
+    assert {row["name"]: row["state"] for row in taro.get("/api/environments").json()}["appy"] == "running"
+
+
+def test_コマンドの環境の作成で名前の誤りはURLの誤りより先(platform, inside, env):
+    _environment_id, headers = env
+    response = inside.post("/internal/environments", json={"name": "Bad", "repository_url": "-x"}, headers=headers)
+    assert_error(response, 400, "名前は半角の英小文字、数字、ハイフンで 3〜30 文字にしてください", "name")
+
+
+def test_本番環境があるあいだはコマンドでもGitの接続先を消せずホストの変更は通す(platform, taro, inside, prod_env):
+    _environment_id, headers = prod_env
+    create_prod(inside, headers)
+    response = inside.put("/internal/connection-settings/git", json={"kind": "none"}, headers=headers)
+    assert_error(response, 400, "本番環境があるあいだは、Git の接続先とメールアドレスを消せません")
+    payload = {"kind": "gitlab", "host": "gitlab.example.test", "token": "token-0002", "name": "太郎", "email": "taro@example.test"}
+    response = inside.put("/internal/connection-settings/git", json=payload, headers=headers)
+    assert response.status_code == 200, response.text
+    assert taro.get("/api/connection-settings").json()["git_host"] == "gitlab.example.test"

@@ -1,6 +1,7 @@
 """環境の資源の用意と片付け。
 
-環境 1 つ分の Docker の資源（フォルダ、ネットワーク、コンテナ）と claudecodeui の初期設定を作り、消す。
+環境 1 つ分の Docker の資源（フォルダ、ネットワーク、コンテナ）と、作業フォルダの中身（リポジトリの clone）と、
+claudecodeui の初期設定（利用者の登録、作業フォルダのプロジェクトの登録、最初の会話）を作り、消す。
 """
 
 import json
@@ -22,6 +23,8 @@ from applab.config import ENVIRONMENT_UI_PORT, ENVIRONMENT_UID, INTERNAL_ALIAS, 
 from applab.database import session_scope
 from applab.errors import DomainError
 from applab.models import ConnectionSettings, Environment
+from applab.services.app_folder import APP_FOLDER_NAME, WORKTREES_FOLDER_NAME, AppFolder
+from applab.services.git_remote import build_git_token_environment, describe_clone_failure
 from applab.services.nas_mount_specs import prepare_nas_mount_specs
 from applab.services.shares import ShareService
 from applab.services.skill_sets import SkillSetService, chown_tree
@@ -39,7 +42,9 @@ STOP_WAIT_SECONDS = 20
 DOCKER_STATUS_FILE = "/run/applab/docker-status"
 UNSAVED_CHECK_COMMAND = "applab-check-unsaved"
 ENVIRONMENT_USER = "node"
-WORKSPACE_PATH = "/workspace"
+CLONE_FAILED = "リポジトリを clone できませんでした: "
+CLONE_TIMEOUT_SECONDS = 600
+CLONE_KILL_AFTER_SECONDS = 10
 
 
 def _failure(message: str, step: str = "") -> DomainError:
@@ -77,6 +82,7 @@ class EnvironmentProvisioner:
         shares: ShareService,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
+        app_folder: Optional[AppFolder] = None,
     ) -> None:
         """使う部品を受け取る。
 
@@ -90,6 +96,7 @@ class EnvironmentProvisioner:
             shares: SMB サーバーの操作。
             sleep: 待つ関数。テストで差し替える。
             clock: 経過時間を測る時計。テストで差し替える。
+            app_folder: 作業フォルダの場所と ``git`` の実行。空なら設定と Docker の連携ライブラリから作る。
         """
         self._sessions = sessions
         self._settings = settings
@@ -100,12 +107,9 @@ class EnvironmentProvisioner:
         self._shares = shares
         self._sleep = sleep
         self._clock = clock
+        self._app_folder = app_folder or AppFolder(settings, docker)
 
     # ---- 場所と名前 ----
-
-    def workspace_dir(self, environment_id: int) -> str:
-        """作業フォルダの場所（基盤から見た場所）。"""
-        return os.path.join(self._settings.workspaces_dir, str(environment_id))
 
     def state_dir(self, environment_id: int) -> str:
         """環境の状態のフォルダの場所（基盤から見た場所）。"""
@@ -127,22 +131,27 @@ class EnvironmentProvisioner:
         first: bool,
         obsolete_volumes: Sequence[str] = (),
         ui_language: str = DEFAULT_UI_LANGUAGE,
+        repository_url: str = "",
     ) -> None:
         """環境の用意を実行する（作成、再開、作り直しに共通）。
 
-        終わったら状態を稼働中にする。セットの取得、コンテナの起動、claudecodeui の起動に失敗したら、
-        状態をエラーにして理由を記録する。NAS、入れ子の Docker、最初の会話の失敗は警告にとどめる。
-        初回の作成では、claudecodeui に利用者を登録したあと、最初の会話の前に画面の言語を書き込む
-        （失敗しても動作ログに出すだけで続ける）。
+        終わったら状態を稼働中にする。セットの取得、コンテナの起動、claudecodeui の起動、リポジトリの clone に
+        失敗したら、状態をエラーにして理由を記録する。NAS、入れ子の Docker、最初の会話、プロジェクトの登録の
+        失敗は警告にとどめる。初回の作成では、作業フォルダと worktree のフォルダを作り、リポジトリの URL が
+        あれば claudecodeui の起動を待ったあとに作業フォルダへ clone する。claudecodeui に利用者を登録したあと、
+        画面の言語を書き込み（失敗しても動作ログに出すだけで続ける）、作業フォルダをプロジェクトとして登録し、
+        最初の会話を作業フォルダで始める。
 
         Args:
             environment_id: 環境の番号。
             first: 初回の作成なら True。再開と作り直しなら False。
             obsolete_volumes: 古いコンテナを消したあとに消す、使わなくなった NAS の保存領域の名前。
             ui_language: 環境の画面の言語（claudecodeui の言語の値）。初回の作成でだけ使う。
+            repository_url: 作業フォルダへ clone するリポジトリの URL（検査済み）。空なら clone しない。
+                初回の作成でだけ使う。
         """
         try:
-            warnings = self._provision(environment_id, first, obsolete_volumes, ui_language)
+            warnings = self._provision(environment_id, first, obsolete_volumes, ui_language, repository_url)
         except DomainError as error:
             logger.error(
                 "環境 %d の用意に失敗しました: %s（手順: %s、原因: %s）",
@@ -161,7 +170,12 @@ class EnvironmentProvisioner:
         logger.info("環境 %d を稼働中にしました", environment_id)
 
     def _provision(
-        self, environment_id: int, first: bool, obsolete_volumes: Sequence[str], ui_language: str
+        self,
+        environment_id: int,
+        first: bool,
+        obsolete_volumes: Sequence[str],
+        ui_language: str,
+        repository_url: str,
     ) -> dict[str, bool]:
         settings = self._settings
         with session_scope(self._sessions) as db:
@@ -169,6 +183,7 @@ class EnvironmentProvisioner:
             if environment is None:
                 raise _failure(START_FAILED, "環境の読み込み")
             owner_username = environment.owner.username
+            environment_name = environment.name
             set_name = environment.set_name
             subnet_index = environment.subnet_index
             had_first_warning = environment.warning_first_conversation
@@ -183,15 +198,14 @@ class EnvironmentProvisioner:
 
         container = settings.environment_container(environment_id)
         network = settings.environment_network(environment_id)
-        workspace_dir = self.workspace_dir(environment_id)
         home_dir = os.path.join(self.state_dir(environment_id), "home")
         docker_dir = os.path.join(self.state_dir(environment_id), "docker")
         first_prompt: Optional[str] = None
 
         if first:
-            for path in (workspace_dir, home_dir, docker_dir):
+            self.prepare_app_folders(environment_id)
+            for path in (home_dir, docker_dir):
                 os.makedirs(path, exist_ok=True)
-            chown_tree(workspace_dir)
             chown_tree(home_dir)
             if set_name:
                 entry = settings.find_skill_set(set_name)
@@ -230,7 +244,9 @@ class EnvironmentProvisioner:
             mounts,
             lambda mount_id: settings.nas_volume(environment_id, mount_id),
         )
-        spec = self.build_container_spec(environment_id, internal_token, connection_values, mount_specs)
+        spec = self.build_container_spec(
+            environment_id, internal_token, connection_values, mount_specs, environment_name=environment_name
+        )
         try:
             self._docker.create_container(spec)
             self._docker.start_container(container)
@@ -246,8 +262,11 @@ class EnvironmentProvisioner:
             logger.error("環境 %d の NAS に接続できませんでした", environment_id)
 
         first_conversation_failed = had_first_warning
+        warnings: dict[str, bool] = {}
         if first:
             first_conversation_failed = False
+            if repository_url:
+                self.clone_repository(environment_id, environment_name, repository_url, connection_values)
             password = secrets.token_urlsafe(24)
             self._update(environment_id, ui_password=password)
             try:
@@ -259,19 +278,127 @@ class EnvironmentProvisioner:
             except ClaudecodeuiError as error:
                 raise _failure(START_FAILED, "claudecodeui への利用者の登録") from error
             self.write_ui_language(environment_id, client, token, ui_language)
+            warnings["warning_project"] = not self.register_project(environment_id, environment_name, client, token)
             if first_prompt:
                 try:
                     model = connection_values.get("ai_model") if connection_values.get("ai_mode") == "endpoint" else None
-                    self.start_first_conversation(client, token, first_prompt, model=model or None)
+                    self.start_first_conversation(
+                        client,
+                        token,
+                        first_prompt,
+                        model=model or None,
+                        project_path=self._app_folder.app_dir(environment_name),
+                    )
                 except ClaudecodeuiError as error:
                     logger.error("環境 %d の最初の会話を開始できませんでした: %s", environment_id, type(error).__name__)
                     first_conversation_failed = True
 
-        return {
-            "warning_first_conversation": first_conversation_failed,
-            "warning_nas": nas_failed,
-            "warning_docker": docker_failed,
-        }
+        warnings.update(
+            {
+                "warning_first_conversation": first_conversation_failed,
+                "warning_nas": nas_failed,
+                "warning_docker": docker_failed,
+            }
+        )
+        return warnings
+
+    def prepare_app_folders(self, environment_id: int) -> None:
+        """作業フォルダの保存領域に、その環境の作業フォルダと worktree のフォルダを作る。
+
+        ``環境の番号/app/`` と ``環境の番号/worktrees/`` を作り、持ち主を環境の利用者（1000）にする。中は空のまま。
+
+        Args:
+            environment_id: 環境の番号。
+        """
+        for path in (self._app_folder.host_app_dir(environment_id), self._app_folder.host_worktrees_dir(environment_id)):
+            os.makedirs(path, exist_ok=True)
+        chown_tree(self._app_folder.host_environment_dir(environment_id))
+
+    def clone_repository(
+        self, environment_id: int, environment_name: str, repository_url: str, connection: dict[str, Any]
+    ) -> None:
+        """環境の中で、環境の利用者として、リポジトリを作業フォルダへ clone する（最長 10 分）。
+
+        URL が ``http://`` か ``https://`` でホストが接続設定の Git のホストと同じなら、アクセストークンを
+        HTTP のヘッダーとして、その 1 回の ``git`` の実行の環境変数にだけ渡す。失敗したら、作業フォルダの中身を
+        すべて消し（フォルダは残す）、理由を持つ用意の失敗のエラーにする。
+
+        Args:
+            environment_id: 環境の番号。
+            environment_name: 環境の名前。
+            repository_url: clone するリポジトリの URL（検査済み）。
+            connection: 持ち主の接続設定（カラムの名前と値）。
+
+        Raises:
+            DomainError: clone に失敗したとき（理由は「リポジトリを clone できませんでした: 」に続く文言）。
+        """
+        environment = build_git_token_environment(
+            repository_url, connection.get("git_host"), connection.get("git_token")
+        )
+        logger.info("環境 %d の作業フォルダへ clone します: %s", environment_id, repository_url)
+        result = self._app_folder.run_git(
+            environment_id,
+            environment_name,
+            ["clone", "--", repository_url, self._app_folder.app_dir(environment_name)],
+            environment=environment,
+            timeout=CLONE_TIMEOUT_SECONDS,
+            kill_after=CLONE_KILL_AFTER_SECONDS,
+        )
+        if result.exit_code == 0:
+            logger.info("環境 %d の作業フォルダへ clone しました", environment_id)
+            return
+        reason = describe_clone_failure(result.exit_code, result.output)
+        logger.error(
+            "環境 %d のリポジトリを clone できませんでした（URL %s、終了コード %d）: %s",
+            environment_id,
+            repository_url,
+            result.exit_code,
+            reason,
+        )
+        self._clear_app_folder(environment_id)
+        raise _failure(CLONE_FAILED + reason, "リポジトリの clone")
+
+    def _clear_app_folder(self, environment_id: int) -> None:
+        """作業フォルダの中身をすべて消す（フォルダは残す）。"""
+        app_dir = self._app_folder.host_app_dir(environment_id)
+        if not os.path.isdir(app_dir):
+            return
+        for name in os.listdir(app_dir):
+            path = os.path.join(app_dir, name)
+            try:
+                if os.path.isdir(path) and not os.path.islink(path):
+                    shutil.rmtree(path)
+                else:
+                    os.remove(path)
+            except OSError:
+                logger.error("環境 %d の作業フォルダの中身を消せませんでした", environment_id)
+
+    def register_project(
+        self, environment_id: int, environment_name: str, client: ClaudecodeuiClient, token: str
+    ) -> bool:
+        """作業フォルダを claudecodeui のプロジェクトとして登録する（表示の名前は環境の名前）。
+
+        失敗したら動作ログに出すだけで続ける。
+
+        Args:
+            environment_id: 環境の番号（ログ用）。
+            environment_name: 環境の名前。
+            client: 環境の中の claudecodeui の連携ライブラリ。
+            token: 画面のトークン。
+
+        Returns:
+            登録できたら True。
+        """
+        try:
+            client.create_project(token, self._app_folder.app_dir(environment_name), environment_name)
+        except ClaudecodeuiError as error:
+            logger.error(
+                "環境 %d の作業フォルダを claudecodeui のプロジェクトとして登録できませんでした: %s",
+                environment_id,
+                type(error).__name__,
+            )
+            return False
+        return True
 
     def write_ui_language(
         self, environment_id: int, client: ClaudecodeuiClient, token: str, ui_language: str
@@ -365,17 +492,21 @@ class EnvironmentProvisioner:
         internal_token: str,
         connection: dict[str, Any],
         nas_mounts: Sequence[dict[str, Any]] = (),
+        environment_name: Optional[str] = None,
     ) -> ContainerSpec:
         """環境のコンテナの指定を組み立てる。
 
-        特権を与え、サーバーの Docker のソケットは渡さない。保存領域は、その環境のフォルダだけをマウントする。
-        NAS の部署共通アカウントは渡さない。本番の調査の中継の URL（``APPLAB_RELAY_URL``）を渡す。
+        特権を与え、サーバーの Docker のソケットは渡さない。保存領域は、その環境のフォルダだけをマウントする
+        （作業フォルダの保存領域の ``環境の番号/app`` を ``/workspace/<環境の名前>`` に、``環境の番号/worktrees`` を
+        ``/workspace/<環境の名前>-worktrees`` に）。NAS の部署共通アカウントは渡さない。作業フォルダの場所
+        （``APPLAB_APP_DIR``）と、本番の調査の中継の URL（``APPLAB_RELAY_URL``）を渡す。
 
         Args:
             environment_id: 環境の番号。
             internal_token: 環境の合言葉。
             connection: 持ち主の接続設定（カラムの名前と値）。
             nas_mounts: NAS のマウントの指定。
+            environment_name: 環境の名前。空なら DB から読む。
 
         Returns:
             コンテナの作成の指定。
@@ -384,12 +515,16 @@ class EnvironmentProvisioner:
         with session_scope(self._sessions) as db:
             row = db.get(Environment, environment_id)
             subnet = settings.subnet_for(row.subnet_index) if row is not None else ""
+            if environment_name is None:
+                environment_name = row.name if row is not None else ""
+        app_dir = self._app_folder.app_dir(environment_name)
         environment = {
             "APPLAB_ENV_SUBNET": subnet,
             "APPLAB_INTERNAL_URL": settings.internal_url,
             "APPLAB_ENV_TOKEN": internal_token,
             "APPLAB_PUBLIC_URL": settings.base_url,
             "APPLAB_RELAY_URL": f"tcp://{INTERNAL_ALIAS}:{RELAY_PORT}",
+            "APPLAB_APP_DIR": app_dir,
         }
         if connection.get("ai_mode") == "endpoint":
             environment["ANTHROPIC_BASE_URL"] = connection.get("ai_base_url") or ""
@@ -408,7 +543,12 @@ class EnvironmentProvisioner:
             return {"Type": "volume", "Source": source, "Target": target, "VolumeOptions": {"Subpath": subpath}}
 
         mounts = [
-            volume(settings.workspaces_volume, str(environment_id), WORKSPACE_PATH),
+            volume(settings.workspaces_volume, f"{environment_id}/{APP_FOLDER_NAME}", app_dir),
+            volume(
+                settings.workspaces_volume,
+                f"{environment_id}/{WORKTREES_FOLDER_NAME}",
+                self._app_folder.worktrees_dir(environment_name),
+            ),
             volume(settings.env_state_volume, f"{environment_id}/home", "/home/node"),
             volume(settings.env_state_volume, f"{environment_id}/docker", "/var/lib/docker"),
         ]
@@ -447,15 +587,23 @@ class EnvironmentProvisioner:
         return result.exit_code == 0 and result.output.strip() == "ok"
 
     def start_first_conversation(
-        self, client: ClaudecodeuiClient, token: str, prompt: str, model: Optional[str] = None
+        self,
+        client: ClaudecodeuiClient,
+        token: str,
+        prompt: str,
+        model: Optional[str] = None,
+        *,
+        project_path: str,
     ) -> str:
-        """API キーを作り、計画だけの扱いで最初の会話を始める。失敗したら、最長 120 秒の範囲で 3 回まで試す。
+        """API キーを作り、計画だけの扱いで、作業フォルダで最初の会話を始める。
+        失敗したら、最長 120 秒の範囲で 3 回まで試す。
 
         Args:
             client: 環境の中の claudecodeui の連携ライブラリ。
             token: 画面のトークン。
             prompt: 最初の指示文。
             model: 接続設定のモデルの名前。あれば、そのモデルで会話を始める。
+            project_path: 会話を始める作業フォルダの場所（``/workspace/<環境の名前>``）。
 
         Returns:
             会話の識別子。
@@ -468,7 +616,7 @@ class EnvironmentProvisioner:
             try:
                 api_key = client.create_api_key(token, "applab-first-conversation")
                 return client.start_conversation(
-                    api_key, WORKSPACE_PATH, prompt, permission_mode="plan", timeout=remaining, model=model
+                    api_key, project_path, prompt, permission_mode="plan", timeout=remaining, model=model
                 )
             except ClaudecodeuiError:
                 # 起動した直後の claudecodeui は、会話の開始に一度失敗することがある。時間の範囲の中でやり直す
@@ -500,7 +648,10 @@ class EnvironmentProvisioner:
             return False
 
     def check_unsaved_changes(self, environment_id: int) -> str:
-        """環境のイメージに入れた確認用のスクリプトを、コンテナの中で実行する。
+        """環境のイメージに入れた確認用のスクリプトを、環境の利用者として、コンテナの中で実行する。
+
+        引数に作業フォルダ（``/workspace/<環境の名前>``）と worktree のフォルダ
+        （``/workspace/<環境の名前>-worktrees``）を付ける。
 
         Args:
             environment_id: 稼働中の環境の番号。
@@ -508,9 +659,15 @@ class EnvironmentProvisioner:
         Returns:
             ``unsaved``（Git に保管していない変更がある）、``clean``（無い）、``unknown``（調べられない）。
         """
+        with session_scope(self._sessions) as db:
+            environment = db.get(Environment, environment_id)
+            if environment is None:
+                return "unknown"
+            name = environment.name
+        command = [UNSAVED_CHECK_COMMAND, self._app_folder.app_dir(name), self._app_folder.worktrees_dir(name)]
         try:
             result = self._docker.exec_in_container(
-                self._settings.environment_container(environment_id), [UNSAVED_CHECK_COMMAND], user=ENVIRONMENT_USER
+                self._settings.environment_container(environment_id), command, user=ENVIRONMENT_USER
             )
         except DockerError:
             return "unknown"
@@ -536,6 +693,6 @@ class EnvironmentProvisioner:
         self._docker.disconnect_network(network, settings.container_name("applab"))
         self._docker.remove_network(network)
         self._shares.remove_share(environment_id)
-        for path in (self.workspace_dir(environment_id), self.state_dir(environment_id)):
+        for path in (self._app_folder.host_environment_dir(environment_id), self.state_dir(environment_id)):
             if os.path.isdir(path):
                 shutil.rmtree(path)

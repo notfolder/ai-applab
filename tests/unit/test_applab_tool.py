@@ -671,6 +671,7 @@ DETAIL = {
     "startup_wait_minutes": 2,
     "nas_mounts": [{"nas_path": "team", "target_path": "/mnt/nas/team", "read_only": True}],
     "warnings": ["通知のメールを送れませんでした"],
+    "default_branch": {"name": "main"},
 }
 
 
@@ -715,6 +716,7 @@ def test_prod_showは1行に1項目(platform):
         "今の版\t" + "a" * 40 + "\t2026-11-30 10:00:00",
         "前の版\t" + "b" * 40 + "\t2026-11-29 09:00:00",
         "最後の結果\tリリースしました",
+        "リモートの既定のブランチ\tmain",
         "公開アプリ\tweb\thttp://applab.test:20010/",
         "上限\tメモリ 2GB（最大 4GB）、CPU 1 個（最大 2 個）",
         "起動を待つ時間\t2 分",
@@ -875,3 +877,65 @@ def test_user_transfer(platform):
     assert (code, out) == (0, [ACCEPTED])
     assert platform.requests() == [("POST", "/internal/users/taro/environments/stock/transfer", {"new_owner": "jiro"}, None)]
     assert run("user", "transfer", "taro", "stock")[0] == 1
+
+
+# ---- リポジトリの URL、エラーの行、既定のブランチの行 ----
+
+
+def test_env_createはrepositoryの値をリポジトリのURLとして送り付けなければ送らない(platform):
+    url = "https://git.test/team/app.git"
+    assert run("env", "create", "appy", "--repository", url) == (0, [ACCEPTED], [])
+    assert run("env", "create", "appz", "--set", "isdd", "--repository", url) == (0, [ACCEPTED], [])
+    assert run("env", "create", "plain") == (0, [ACCEPTED], [])
+    assert platform.calls == [
+        ("POST", "/internal/environments", {"name": "appy", "set_name": None, "repository_url": url}, None),
+        ("POST", "/internal/environments", {"name": "appz", "set_name": "isdd", "repository_url": url}, None),
+        ("POST", "/internal/environments", {"name": "plain", "set_name": None}, None),
+    ]
+
+
+def test_env_createのURLの誤りは基盤の文言を標準エラー出力に出して終了コード1(monkeypatch):
+    monkeypatch.setattr(tool, "call_platform", Platform(error="URL の形が正しくありません"))
+    assert run("env", "create", "appy", "--repository", "-x") == (1, [], ["URL の形が正しくありません"])
+
+
+def test_env_showはエラーの理由とプロジェクトの登録の警告を出す(platform):
+    platform.responses[("GET", "/internal/environment")] = {
+        "state": "error",
+        "error_message": "リポジトリを clone できませんでした: リポジトリが見つかりません。URL と読む権限を確かめてください",
+        "set_name": None,
+        "screen_url": "http://applab.test:21000/",
+        "apps": [],
+        "share": {"path": "\\\\applab.test\\taro-appx"},
+        "nas_mounts": [],
+        "warnings": ["claudecodeui にプロジェクトを登録できませんでした。環境の画面で /workspace/appx を開いてください"],
+    }
+    out = run("env", "show")[1]
+    assert out[:2] == [
+        "状態\tエラー",
+        "エラー\tリポジトリを clone できませんでした: リポジトリが見つかりません。URL と読む権限を確かめてください",
+    ]
+    assert out[-1] == "警告\tclaudecodeui にプロジェクトを登録できませんでした。環境の画面で /workspace/appx を開いてください"
+
+
+def test_env_showはエラーの理由が無ければエラーの行を出さない(platform):
+    platform.responses[("GET", "/internal/environment")] = {"state": "running", "error_message": None}
+    assert not [line for line in run("env", "show")[1] if line.startswith("エラー")]
+
+
+@pytest.mark.parametrize(
+    ("branch", "line"),
+    [
+        ({"name": "release"}, "リモートの既定のブランチ\trelease"),
+        ({"name": None, "message": "環境が停止中のため分かりません"}, "リモートの既定のブランチ\t環境が停止中のため分かりません"),
+        ({"name": None, "message": "分かりません"}, "リモートの既定のブランチ\t分かりません"),
+    ],
+)
+def test_prod_showはリモートの既定のブランチの行を最後の結果のあとに出す(platform, branch, line):
+    platform.responses[("GET", "/internal/production")] = {**DETAIL, "default_branch": branch}
+    out = run("prod", "show")[1]
+    assert out[4:6] == ["最後の結果\tリリースしました", line]
+
+
+def test_使い方にrepositoryがある():
+    assert "applab env create <名前> [--set <セット>] [--repository <URL>]" in tool.USAGE

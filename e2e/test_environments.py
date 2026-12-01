@@ -128,7 +128,7 @@ def test_environment_creation_with_set(make_user: Callable[..., dict[str, str]],
     #    作業フォルダの中身が空であることを確かめる（セットのリポジトリには workspace/ もある）
     assert run_in_environment(environment["id"], "test -f /home/node/.claude/skills/sample-skill/SKILL.md")[0] == 0
     assert "テスト用のセット" in run_in_environment(environment["id"], "cat /home/node/.claude/CLAUDE.md")[1]
-    code, listing = run_in_environment(environment["id"], "ls -A /workspace")
+    code, listing = run_in_environment(environment["id"], "ls -A .")
     assert code == 0 and listing.strip() == "", listing
     for skill in COMMON_SKILLS:
         assert run_in_environment(environment["id"], f"test -f ~/.claude/skills/{skill}/SKILL.md")[0] == 0, skill
@@ -241,7 +241,7 @@ def test_environment_operations(make_user: Callable[..., dict[str, str]], login:
     api = Api(user["username"], PASSWORD)
     first = create_environment(api, unique("first"))
     second = create_environment(api, unique("second"))
-    assert run_in_environment(first["id"], "echo keep-this > /workspace/data.txt")[0] == 0
+    assert run_in_environment(first["id"], "echo keep-this > data.txt")[0] == 0
     app = api.post(f"/api/environments/{second['id']}/apps", {"name": "kept-app", "port": 8000}).json()
     page = login(user)
     row = _row(page, first["name"])
@@ -263,10 +263,10 @@ def test_environment_operations(make_user: Callable[..., dict[str, str]], login:
     row.get_by_test_id("env-resume").click()
     _wait_row_state(page, first["name"], "稼働中")
     wait_state(api, first["id"], "running")
-    assert run_in_environment(first["id"], "cat /workspace/data.txt")[1].strip() == "keep-this"
+    assert run_in_environment(first["id"], "cat data.txt")[1].strip() == "keep-this"
 
     # 4. Git で管理していないフォルダがある状態で削除を押し、誤った名前を入力する
-    assert run_in_environment(first["id"], "mkdir -p /workspace/proj && echo x > /workspace/proj/a.txt")[0] == 0
+    assert run_in_environment(first["id"], "mkdir -p proj && echo x > proj/a.txt")[0] == 0
     page.reload()
     row.get_by_test_id("env-delete").click()
     page.get_by_test_id("delete-unsaved-notice").wait_for()
@@ -298,7 +298,7 @@ def test_environment_operations(make_user: Callable[..., dict[str, str]], login:
 
     # 7. すべて push 済みの環境で削除を押す → 知らせが出ない
     script = (
-        "set -e; git init -q --bare /home/node/remote.git; mkdir /workspace/app; cd /workspace/app; git init -q;"
+        "set -e; git init -q --bare /home/node/remote.git; mkdir app; cd app; git init -q;"
         " git config user.name t; git config user.email t@example.test; echo hello > README.md; git add -A;"
         " git commit -q -m first; git remote add origin /home/node/remote.git; git push -q -u origin HEAD"
     )

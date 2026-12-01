@@ -19,6 +19,7 @@ from conftest import (
     MODE,
     PASSWORD,
     Api,
+    app_path,
     applab,
     body_text,
     configure_ai,
@@ -149,7 +150,7 @@ def test_environment_operations_by_command(make_user: Callable[..., dict[str, st
     env_x = create_environment(api, unique("envx"))
     env_y = create_environment(api_b, unique("envy"))
     x_id = env_x["id"]
-    assert run_in_environment(x_id, "echo not-in-git > /workspace/note.txt")[0] == 0
+    assert run_in_environment(x_id, "echo not-in-git > note.txt")[0] == 0
     z_name = unique("envz")
 
     # 1. セットの一覧と環境の一覧 → セットと X が出る
@@ -234,18 +235,18 @@ def test_secrets_from_dotenv(make_user: Callable[..., dict[str, str]]) -> None:
     assert applab(env_id, *command) == (1, "", ".env がありません\n")
 
     # 3. APPLAB_AI_KEY を書かずに .env を作る → Git の管理から外れていません
-    write_in_environment(env_id, "/workspace/.env", "OTHER=1\n")
+    write_in_environment(env_id, app_path(env_id, ".env"), "OTHER=1\n")
     not_ignored = ".env が Git の管理から外れていません。.gitignore に .env を足してください\n"
     assert applab(env_id, *command) == (1, "", not_ignored)
 
     # 4. APPLAB_AI_KEY を書く → 3 と同じ
     dotenv = f"# 秘密\nAPPLAB_AI_KEY={key}\n"
-    write_in_environment(env_id, "/workspace/.env", dotenv)
+    write_in_environment(env_id, app_path(env_id, ".env"), dotenv)
     assert applab(env_id, *command) == (1, "", not_ignored)
     assert api.get("/api/connection-settings").json()["ai_key_masked"] != "****5678"
 
     # 5. .gitignore に .env を足す → 成功する
-    write_in_environment(env_id, "/workspace/.gitignore", ".env\n")
+    write_in_environment(env_id, app_path(env_id, ".gitignore"), ".env\n")
     assert applab(env_id, *command) == (0, "接続設定を変えました。環境を停止して再開すると反映されます\n", "")
 
     # 6. 接続設定を表示する → キーは末尾 4 文字だけ。.env は書き換わっていない
@@ -254,12 +255,11 @@ def test_secrets_from_dotenv(make_user: Callable[..., dict[str, str]]) -> None:
     assert "AI のキー\t****5678" in _lines(out)
     assert f"AI の接続先の URL\t{ai_url}" in _lines(out)
     assert key not in out
-    assert run_in_environment(env_id, "cat /workspace/.env")[1] == dotenv
+    assert run_in_environment(env_id, "cat .env")[1] == dotenv
 
     # 7. 今のパスワードと新しいパスワードを書いて変える → 新しいパスワードで基盤にログインできる
     new_password = "e2e-new-pass-0001"
-    write_in_environment(
-        env_id, "/workspace/.env", f"APPLAB_CURRENT_PASSWORD={PASSWORD}\nAPPLAB_NEW_PASSWORD={new_password}\n"
+    write_in_environment(env_id, app_path(env_id, ".env"), f"APPLAB_CURRENT_PASSWORD={PASSWORD}\nAPPLAB_NEW_PASSWORD={new_password}\n"
     )
     code, out, err = applab(env_id, "password")
     assert (code, out, err) == (0, "パスワードを変えました\n", "")
@@ -282,7 +282,7 @@ def test_secrets_from_dotenv(make_user: Callable[..., dict[str, str]]) -> None:
         assert opened is False
     finally:
         smbclient.reset_connection_cache()
-    assert run_in_environment(env_id, "test -f /workspace/.env")[0] == 0
+    assert run_in_environment(env_id, "test -f .env")[0] == 0
 
 
 def test_missing_dotenv_variable(make_user: Callable[..., dict[str, str]]) -> None:
@@ -292,7 +292,7 @@ def test_missing_dotenv_variable(make_user: Callable[..., dict[str, str]]) -> No
     environment = create_environment(api, unique("env"))
     env_id = environment["id"]
     make_workspace_repository(env_id)
-    write_in_environment(env_id, "/workspace/.env", "APPLAB_AI_KEY=sk-unused-0000\n")
+    write_in_environment(env_id, app_path(env_id, ".env"), "APPLAB_AI_KEY=sk-unused-0000\n")
     before = api.get("/api/connection-settings").json()
     command = ("settings", "git", "--kind", "github", "--host", "github.com", "--name", "E2E", "--email", "e2e@example.test")
 
@@ -300,7 +300,7 @@ def test_missing_dotenv_variable(make_user: Callable[..., dict[str, str]]) -> No
     assert applab(env_id, *command) == (1, "", ".env に APPLAB_GIT_TOKEN がありません\n")
 
     # 2. 値を空にして実行する
-    write_in_environment(env_id, "/workspace/.env", "APPLAB_GIT_TOKEN=\n")
+    write_in_environment(env_id, app_path(env_id, ".env"), "APPLAB_GIT_TOKEN=\n")
     assert applab(env_id, *command) == (1, "", ".env に APPLAB_GIT_TOKEN がありません\n")
 
     # 接続設定は変わらない
@@ -324,7 +324,7 @@ def test_user_administration_by_command(make_user: Callable[..., dict[str, str]]
     temp_1, temp_2 = "e2e-temp-pass-0001", "e2e-temp-pass-0002"
     try:
         # 1. 仮のパスワードを .env に書き、利用者 D を登録する
-        write_in_environment(m_id, "/workspace/.env", f"APPLAB_TEMP_PASSWORD={temp_1}\n")
+        write_in_environment(m_id, app_path(m_id, ".env"), f"APPLAB_TEMP_PASSWORD={temp_1}\n")
         assert applab(m_id, "user", "add", username, "利用者 D") == (0, "利用者を登録しました\n", "")
 
         # 2. 利用者の一覧に D が出る
@@ -352,14 +352,14 @@ def test_user_administration_by_command(make_user: Callable[..., dict[str, str]]
 
         # 6. 有効化とパスワードの再設定を行い、新しい仮のパスワードで D でログインする
         assert applab(m_id, "user", "enable", username) == (0, "利用者を有効化しました\n", "")
-        write_in_environment(m_id, "/workspace/.env", f"APPLAB_TEMP_PASSWORD={temp_2}\n")
+        write_in_environment(m_id, app_path(m_id, ".env"), f"APPLAB_TEMP_PASSWORD={temp_2}\n")
         assert applab(m_id, "user", "reset-password", username) == (0, "パスワードを再設定しました\n", "")
         assert _login_status(username, temp_2) == 200
         assert _login_status(username, temp_1) == 401
 
         # 7. 一般の利用者 A の環境で利用者の一覧を見る → この操作は管理者だけができます
         assert applab(env_a["id"], "user", "list") == (1, "", f"{ADMIN_ONLY}\n")
-        write_in_environment(env_a["id"], "/workspace/.env", f"APPLAB_TEMP_PASSWORD={temp_1}\n")
+        write_in_environment(env_a["id"], app_path(env_a["id"], ".env"), f"APPLAB_TEMP_PASSWORD={temp_1}\n")
         assert applab(env_a["id"], "user", "add", unique("intruder"), "侵入") == (1, "", f"{ADMIN_ONLY}\n")
     finally:
         delete_environment(admin_api, admin_env)
@@ -382,7 +382,7 @@ def test_common_skills_guide_settings(make_user: Callable[..., dict[str, str]]) 
     for heading in ("コマンドの使い方", "秘密は .env に書く", "頼まれたときだけ設定を変える", "1 つの環境では 1 つのアプリだけを作る"):
         assert heading in headings, heading
     one_app = guide.split("## 1 つの環境では 1 つのアプリだけを作る", 1)[1]
-    assert "作業フォルダ（/workspace）そのものを、アプリの Git リポジトリにする" in one_app
+    assert "作業フォルダ（/workspace/<環境の名前>）そのものを、アプリの Git リポジトリにする" in one_app
     assert "2 つ目のアプリは、別の環境を作って、そこで作る" in one_app
     usage = guide.split("## コマンドの使い方", 1)[1].split("## ", 1)[0]
     for operation in ("applab app add", "applab viewer add", "applab share set", "applab env create", "applab nas add",
