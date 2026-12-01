@@ -218,8 +218,11 @@ def test_Originがその環境の画面のURLと違えば403(platform, owner, en
 
 def test_記録してあるパスワードでclaudecodeuiにログインし画面のトークンを受け取る(platform, owner, env):
     row = platform.row(env)
-    token, cookie_name = platform.services.gate.prepare_enter_page(row["screen_port"], cookie_of(platform, owner))
+    token, cookie_name, destination = platform.services.gate.prepare_enter_page(
+        row["screen_port"], cookie_of(platform, owner)
+    )
     assert token == platform.ui.ui_token
+    assert destination == "/"
     assert str(row["screen_port"]) in cookie_name
     assert platform.ui.calls[-1] == ("login", "taro", row["ui_password"])
     assert platform.ui.urls[-1] == f"http://{platform.container(env)}:3001"
@@ -310,3 +313,62 @@ def test_本番環境の公開アプリの開ける人の判定は既存のと�
     assert (decision.status, decision.message) == (403, "このアプリを開く権限がありません")
     platform.services.published_apps.add_viewer(app["id"], "jiro")
     assert platform.services.gate.decide_app_access(app["public_port"], cookie_of(platform, guest)).status == 200
+
+
+def test_最初の会話の識別子があり開いていなければ会話の画面の場所を返して開いたと記録する(platform, owner, env):
+    platform.set_row(env, first_conversation_id="f9cf775a-9427-4275-99e4-2bcb073ebe72")
+    port = platform.row(env)["screen_port"]
+    gate = platform.services.gate
+    destination = gate.prepare_enter_page(port, cookie_of(platform, owner))[2]
+    assert destination == "/session/f9cf775a-9427-4275-99e4-2bcb073ebe72"
+    assert platform.row(env)["first_conversation_opened"] is True
+    # 2 回目は先頭へ移り、記録はそのまま
+    assert gate.prepare_enter_page(port, cookie_of(platform, owner))[2] == "/"
+    assert gate.prepare_enter_page(port, cookie_of(platform, owner))[2] == "/"
+    assert platform.row(env)["first_conversation_opened"] is True
+    assert platform.row(env)["first_conversation_id"] == "f9cf775a-9427-4275-99e4-2bcb073ebe72"
+
+
+def test_最初の会話の識別子が無ければ先頭へ移り記録しない(platform, owner, env):
+    port = platform.row(env)["screen_port"]
+    assert platform.services.gate.prepare_enter_page(port, cookie_of(platform, owner))[2] == "/"
+    assert platform.row(env)["first_conversation_opened"] is False
+
+
+def test_会話の画面の場所は識別子を符号化する(platform, owner, env):
+    platform.set_row(env, first_conversation_id="a/b?c")
+    port = platform.row(env)["screen_port"]
+    assert platform.services.gate.prepare_enter_page(port, cookie_of(platform, owner))[2] == "/session/a%2Fb%3Fc"
+
+
+def test_claudecodeuiにログインできなければ最初の会話を開いたと記録しない(platform, owner, env):
+    platform.set_row(env, first_conversation_id="conv-1")
+    platform.ui.errors["login"] = ClaudecodeuiError("claudecodeui がエラーを返しました（401）")
+    with pytest.raises(DomainError) as caught:
+        platform.services.gate.prepare_enter_page(platform.row(env)["screen_port"], cookie_of(platform, owner))
+    assert caught.value.status == 502
+    assert platform.row(env)["first_conversation_opened"] is False
+
+
+def test_記録の更新文が失敗したら502(platform, owner, env, monkeypatch):
+    import applab.services.gate as gate_module
+
+    platform.set_row(env, first_conversation_id="conv-1")
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("更新できません")
+
+    monkeypatch.setattr(gate_module, "update", broken)
+    with pytest.raises(DomainError) as caught:
+        platform.services.gate.prepare_enter_page(platform.row(env)["screen_port"], cookie_of(platform, owner))
+    assert (caught.value.status, caught.value.message) == (502, "環境の画面を開けませんでした")
+    assert platform.row(env)["first_conversation_opened"] is False
+
+
+def test_同じ環境に続けて入っても会話の画面の場所を返すのは1回だけ(platform, owner, env):
+    platform.set_row(env, first_conversation_id="conv-1")
+    port = platform.row(env)["screen_port"]
+    gate = platform.services.gate
+    destinations = [gate.prepare_enter_page(port, cookie_of(platform, owner))[2] for _ in range(5)]
+    assert destinations.count("/session/conv-1") == 1
+    assert destinations[0] == "/session/conv-1"
