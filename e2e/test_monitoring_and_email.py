@@ -27,8 +27,8 @@ RECOVERED = "戻りました"
 
 
 def stop_web(environment_id: int) -> None:
-    """本番の Web のプロセスを、環境の中の docker --context prod exec で止める。"""
-    code, output = run_in_environment(environment_id, "docker --context prod exec app-web-1 pkill -f server.py 2>&1 || true")
+    """本番の Web の待ち受けのプロセス（nc）を、環境の中の docker --context prod exec で止める。"""
+    code, output = run_in_environment(environment_id, "docker --context prod exec app-web-1 pkill -x nc 2>&1 || true")
     assert "この操作は" not in output, output
     wait_until(
         lambda: "app-web-1" not in run_in_environment(environment_id, "docker --context prod ps 2>&1")[1],

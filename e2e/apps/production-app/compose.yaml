@@ -1,4 +1,4 @@
-# E2E で本番環境にリリースするテスト用のアプリ。Web（Python の標準ライブラリの HTTP サーバー）と PostgreSQL。
+# E2E で本番環境にリリースするテスト用のアプリ。Web（PostgreSQL のイメージのシェルと nc と psql）と PostgreSQL。
 services:
   web:
     build: .

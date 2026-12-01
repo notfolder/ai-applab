@@ -1,6 +1,5 @@
-# psql を使うため PostgreSQL のイメージに Python を足す
+# Web も DB と同じ PostgreSQL のイメージを使い、入っている道具（sh、busybox の nc、psql）だけで動かす
 FROM postgres:16-alpine
-RUN apk add --no-cache python3
-COPY server.py /app/server.py
-# Web のプロセスを止めるとコンテナも止まるよう、シェルの子として動かす（監視のシナリオで止める）
-CMD ["sh", "-c", "python3 /app/server.py; exit 0"]
+COPY web.sh /app/web.sh
+# 待ち受けのプロセス（nc）をシェルの子として動かし、止めるとコンテナも止まるようにする（監視のシナリオで止める）
+CMD ["sh", "-c", "sh /app/web.sh; exit 0"]

@@ -793,11 +793,11 @@ def commit_production_app(
     code, output = run_in_environment(environment_id, f"test -d {directory}/.git || git init -q {directory}")
     assert code == 0, output
     write_in_environment(environment_id, app_path(environment_id, ".gitignore"), ".env\n")
-    for name in ("compose.yaml", ".env.example", "Dockerfile", "server.py"):
+    for name in ("compose.yaml", ".env.example", "Dockerfile", "web.sh"):
         with open(os.path.join(PRODUCTION_APP_DIR, name), encoding="utf-8") as handle:
             text = handle.read()
-        if name == "server.py":
-            text = text.replace('VERSION = "version-1"', f'VERSION = "{version}"')
+        if name == "web.sh":
+            text = text.replace('VERSION="version-1"', f'VERSION="{version}"')
         if name == "compose.yaml" and broken:
             text = text.replace("    build: .\n", '    build: .\n    command: ["sh", "-c", "exit 1"]\n')
         write_in_environment(environment_id, app_path(environment_id, name), text)
