@@ -269,3 +269,15 @@ issue: GitHub #5（ブランチ `issue-5-clone-repository-on-create`）
 ## 変更フローで直した要件
 
 無し（設計の途中で、変更要件定義書を直す必要は出なかった）。
+
+## 実装と実装後レビューの記録
+
+- 作業 1〜29 は実装済み。単体テストと結合テスト 2427 件、E2E の mock モード 35 本と real モード 39 本がすべて通り、`bash scripts/isdd/check.sh --strict` はエラー 0 件・警告 0 件だった。
+- 作業 17（isdd のセットの直し）は完了した。ただし、この tasks.md の作業 17 の push 先の記述（`.env` の `E2E_SET_REPOSITORY_URL` と同じリポジトリ）は誤りだった。そこは E2E のテスト用のセットのリポジトリで、実装の作業中に一度 isdd のセットをそこへ push してしまったが、`git revert` で元に戻した（テスト用のセットの中身は sample-skill などを含む元の状態に戻り、real モードの全件が通った）。開発用の基盤が使う isdd のセット（`config/settings.yaml` が指すリポジトリ）への push は、ユーザー本人の許可を受けて元のセッションが 2026-12-01 08:55 ごろに `sets/isdd/publish.sh` で行った（isdd の版は v2.5.0 のまま。変わったのは `claude/CLAUDE.md` と `first-prompt.md` だけ。セットのリポジトリの新しいコミットは `eb465cf`）。
+- 作業 22（開発用の基盤の作り直し）は、2026-12-01 01:50 に行った。消す前は利用者 1 人、環境 0 件、本番環境 0 件で、承認を得た範囲のものだけを消して作り直した。新しく作った環境の作業フォルダの場所はまだ確かめていないので、詳細設計書 8-5 の `RQ-NF-NO-MIGRATION-OF-EXISTING-ENVIRONMENTS` は「未確認」のまま残した。
+- 2026-12-01 に実装後レビューで、変更要件定義書と変更設計書を正本（`docs/requirements.md`、`docs/detail_design.md`）に反映し、`docs/active_change` を消した。`docs/operations.md` の 6-2 の 2 つの項目を「要件に反映済み」にし、10 章に記録を足した。
+
+### ユーザーが行う残作業
+
+1. 開発用の基盤の画面で環境を 1 つ作り、環境のコンテナの中で `ls -ld /workspace /workspace/<環境の名前>` を見て、作業フォルダが `/workspace/<環境の名前>` にあることを確かめる。確かめたら、詳細設計書 8-5 の `RQ-NF-NO-MIGRATION-OF-EXISTING-ENVIRONMENTS` の行を「確認済み」と確認日にする。作った環境は消す。
+2. 本番の Linux サーバーができたら、詳細設計書 8-5 の未確認の 6 件（`RQ-NF-INTERNAL-NETWORK-ONLY`、`RQ-NF-CONCURRENT-USERS-5`、`RQ-NF-HTTPS-IN-PRODUCTION`、`RQ-NF-MAC-AND-LINUX`、`RQ-OP-CONFIRM-MAIL-ON-SERVER`、`RQ-OP-PRODUCTION-DATA-BACKUP`）を確かめる。
