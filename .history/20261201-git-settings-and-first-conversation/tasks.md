@@ -222,3 +222,10 @@ issue: GitHub #7（ブランチ `issue-7-simplify-git-settings-and-first-convers
 ## 変更フローで直した要件
 
 無し（設計の途中で、変更要件定義書を直す必要は出なかった）。
+
+## 実装と実装後レビューの記録
+
+- 作業 1〜12、14〜18、20〜24 は実装済み。E2E の mock モードの全件は 2 回目で 37 本すべて通った（1 回目は `test_environment_creation_errors` が claudecodeui への利用者の登録の待ち時間切れで 1 本落ち、単独で 3 回通った。`.history/IDEAS.md` の既知の不安定な失敗）。real モードは依頼者が許可した 4 本（接続設定、`.env` の変数の欠け、トークンなしの `applab settings git`、初めて入ったときの会話）だけを実行して通った。real モードの全件は依頼者の判断で実行していない。そのため `bash scripts/isdd/check.sh --strict` は、NAS を使う real モード専用の 4 つの `DS-TS`（`DS-TS-NAS-MOUNT-BY-SETTINGS-COMMAND-E2E`、`DS-TS-NAS-MOUNT-FROM-SCREEN-E2E`、`DS-TS-NESTED-DOCKER-AFTER-RECREATION-E2E`、`DS-TS-PRODUCTION-SCREEN-E2E`）が「要再実行」（結果ファイルがコードより古い）で終了コード 1 になる。対応表チェックと依存チェックはエラー 0 件・警告 0 件。
+- 作業 13（isdd のセットの直し）は、セットの文書の直しはコミット済み。`sets/isdd/publish.sh` によるセットのリポジトリへの push は、権限の判定で断られて未実施（依頼者に扱いを確かめている）。
+- 作業 19（開発用の基盤の立ち上げ直し）は、実装後レビューのあとで行う（依頼者の承認済み）。DB の移し替えは、開発用の基盤の DB の写しで確かめた（ログ「DB の形を移し替えました: connection_settings, environments.first_conversation_id, environments.first_conversation_opened」、2 回目は何もしない）。
+- 2026-12-01 に実装後レビューで、変更要件定義書と変更設計書を正本（`docs/requirements.md`、`docs/detail_design.md`）に反映し、`docs/active_change` を消した。`docs/operations.md` には、この変更で変わる運用の決め事が無いので直していない。
