@@ -7,6 +7,7 @@ import shlex
 import socket
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Iterator, Optional
 
 import docker
@@ -34,6 +35,8 @@ CREATE_TIMEOUT = 180
 MAILPIT = os.environ.get("E2E_MAILPIT_URL", "http://mailpit:8025")
 PRODUCTION_APP_DIR = os.path.join(os.path.dirname(__file__), "apps", "production-app")
 RELEASE_TIMEOUT = 900
+# 後片付けで同時に消す数（コンテナ、ネットワーク、保存領域のそれぞれ）
+CLEANUP_WORKERS = 8
 # 片付けと NAS の用意に使う使い捨てのコンテナのイメージ（基盤のイメージ。名前で指す）
 HELPER_IMAGE = f"{STACK}-applab"
 # E2E のアプリのリポジトリを置く Git サーバー（app-git）。環境の中からは host.docker.internal で届く
@@ -114,29 +117,67 @@ def restart_platform() -> None:
     wait_platform()
 
 
+def run_in_parallel(action: Callable[[Any], None], items: list[Any]) -> None:
+    """同じ種類の後片付けを、スレッドで同時に行う（同時に CLEANUP_WORKERS 個まで）。
+
+    どれかが失敗したら、ほかが終わるのを待ってから、その例外を上げる。
+    """
+    if not items:
+        return
+    with ThreadPoolExecutor(max_workers=CLEANUP_WORKERS) as pool:
+        for future in [pool.submit(action, item) for item in items]:
+            future.result()
+
+
 def cleanup_stack() -> None:
-    """テストが残した環境と本番環境のコンテナ、ネットワーク、保存領域を消し、基盤のデータを空にする。"""
-    for prefix in (f"{STACK}-env-", f"{STACK}-prod-"):
-        for container in client.containers.list(all=True, filters={"name": prefix}):
-            if container.name.startswith(prefix):
-                container.remove(force=True, v=True)
+    """テストが残した環境と本番環境のコンテナ、ネットワーク、保存領域を消し、基盤のデータを空にする。
+
+    コンテナ、ネットワーク、保存領域の順に、種類ごとにまとめて同時に消す。種類ごとの数と時間を出す
+    （pytest の -s で見える）。
+    """
+    started = time.monotonic()
+    containers = [
+        container
+        for prefix in (f"{STACK}-env-", f"{STACK}-prod-")
+        for container in client.containers.list(all=True, filters={"name": prefix})
+        if container.name.startswith(prefix)
+    ]
+    run_in_parallel(lambda container: container.remove(force=True, v=True), containers)
+    after_containers = time.monotonic()
     applab = stack_container("applab")
     samba = stack_container("samba")
     caddy = stack_container("caddy")
-    for prefix in (f"{STACK}-envnet-", f"{STACK}-prod-"):
-        for network in client.networks.list(names=[prefix]):
-            if not network.name.startswith(prefix):
-                continue
-            for member in (applab, caddy):
-                try:
-                    network.disconnect(member, force=True)
-                except docker.errors.APIError:
-                    pass
-            network.remove()
-    for prefix in (f"{STACK}-nas-", f"{STACK}-prod-"):
-        for volume in client.volumes.list(filters={"name": prefix}):
-            if volume.name.startswith(prefix) and volume.name != f"{STACK}-prod-state":
-                volume.remove(force=True)
+
+    def remove_network(network: Any) -> None:
+        for member in (applab, caddy):
+            try:
+                network.disconnect(member, force=True)
+            except docker.errors.APIError:
+                pass
+        network.remove()
+
+    networks = [
+        network
+        for prefix in (f"{STACK}-envnet-", f"{STACK}-prod-")
+        for network in client.networks.list(names=[prefix])
+        if network.name.startswith(prefix)
+    ]
+    run_in_parallel(remove_network, networks)
+    after_networks = time.monotonic()
+    volumes = [
+        volume
+        for prefix in (f"{STACK}-nas-", f"{STACK}-prod-")
+        for volume in client.volumes.list(filters={"name": prefix})
+        if volume.name.startswith(prefix) and volume.name != f"{STACK}-prod-state"
+    ]
+    run_in_parallel(lambda volume: volume.remove(force=True), volumes)
+    after_volumes = time.monotonic()
+    print(
+        f"\n後片付けの内訳: コンテナ {len(containers)} 個 {after_containers - started:.1f} 秒、"
+        f"ネットワーク {len(networks)} 個 {after_networks - after_containers:.1f} 秒、"
+        f"保存領域 {len(volumes)} 個 {after_volumes - after_networks:.1f} 秒",
+        flush=True,
+    )
     applab.stop(timeout=20)
     samba.stop(timeout=10)
     client.containers.run(
@@ -159,12 +200,19 @@ def cleanup_stack() -> None:
 def stack() -> Iterator[None]:
     """テストの始めと終わりに、前回と今回のテストが作ったものを消す。"""
     write_settings(base_settings())
-    cleanup_stack()
+    timed_cleanup("始め")
     wait_platform()
     yield
     write_settings(base_settings())
-    cleanup_stack()
+    timed_cleanup("終わり")
     wait_platform()
+
+
+def timed_cleanup(when: str) -> None:
+    """後片付けを行い、かかった時間を出す（pytest の -s で見える）。"""
+    started = time.monotonic()
+    cleanup_stack()
+    print(f"\n後片付け（{when}）: {time.monotonic() - started:.1f} 秒", flush=True)
 
 
 # ---- API ----
