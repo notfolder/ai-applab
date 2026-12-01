@@ -32,7 +32,8 @@ applab set list
 applab settings show
 applab settings ai --mode endpoint --url <URL> [--model <モデル名>]
 applab settings ai --mode subscription
-applab settings git --kind gitlab|github --host <ホスト名> --name <名前> --email <メールアドレス>
+applab settings git --kind gitlab --host <ホスト名> --name <名前> --email <メールアドレス> [--clear-token]
+applab settings git --kind github --name <名前> --email <メールアドレス> [--clear-token]
 applab settings git --kind none
 applab password
 applab user list
@@ -63,6 +64,9 @@ applab prod audit [--env <環境>]
 - `applab user transfer` は環境の持ち主を変える。持ち主が管理者のときだけできる。
 - `applab env create <名前> --repository <URL>` で、既存のリポジトリを作業フォルダへ clone した環境を作れる。clone に失敗すると環境はエラーになり、`applab env show` の「エラー」の行に理由が出る。
 - `applab prod show` には、リモートの既定のブランチ（リリースできるコミットのあるブランチ）の名前が出る。
+- Git の接続先の変更は、GitLab なら `applab settings git --kind gitlab --host <ホスト名> --name <名前> --email <メールアドレス>`、GitHub なら `applab settings git --kind github --name <名前> --email <メールアドレス>`。GitHub ではホスト名を付けない（ホスト名は github.com に決まる。付けると「GitHub ではホスト名を指定しません」で断られる）。`applab settings git --kind none` で Git の接続先を未登録に戻す。
+- アクセストークンは任意。`.env` に `APPLAB_GIT_TOKEN` が無ければ、登録済みのトークンを残す（登録済みのトークンが無ければ、トークンなしで登録する）。`--clear-token` を付けると、登録済みのアクセストークンを消す（`.env` の `APPLAB_GIT_TOKEN` と一緒には使えない）。
+- アクセストークンが無いと、非公開のリポジトリの読み書きと、gh / glab でのリポジトリやプルリクエストの作成ができない。
 
 - 環境ごとの操作は `--env <環境の名前>` で対象の環境を選べる。付けなければ、このコマンドを実行した環境が対象になる。対象にできるのは持ち主の環境だけで、ほかの人の環境の名前を付けると「その環境はありません」になる。
 - `all` は「登録者全員」、`selected` は「指定した人だけ」。`read` は「読み取りだけ」、`readwrite` は「読み書き」。`endpoint` は「接続先を指定」、`subscription` は「月額契約にログイン」。`--kind none` は Git の接続先を未登録に戻す。
@@ -79,7 +83,7 @@ applab prod audit [--env <環境>]
 | 変数の名前 | 中身 | 使う操作 |
 |---|---|---|
 | `APPLAB_AI_KEY` | AI のキー | `applab settings ai --mode endpoint` |
-| `APPLAB_GIT_TOKEN` | Git のアクセストークン | `applab settings git --kind gitlab` と `github` |
+| `APPLAB_GIT_TOKEN` | Git のアクセストークン | `applab settings git --kind gitlab` と `github`（任意。.env に無ければ、登録済みのトークンを残す） |
 | `APPLAB_CURRENT_PASSWORD` | 今のパスワード | `applab password` |
 | `APPLAB_NEW_PASSWORD` | 新しいパスワード | `applab password` |
 | `APPLAB_TEMP_PASSWORD` | 仮のパスワード | `applab user add`、`applab user reset-password` |
