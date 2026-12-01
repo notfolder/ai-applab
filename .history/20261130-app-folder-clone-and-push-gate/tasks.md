@@ -149,7 +149,7 @@ issue: GitHub #5（ブランチ `issue-5-clone-repository-on-create`）
 
 ## 17. isdd のセットを直す（要件外の作業）
 
-- 内容: 変更要件定義書 1-2 の「isdd のセットの直し」のとおり、`sets/isdd/claude/CLAUDE.md` と `sets/isdd/first-prompt.md` を、作業フォルダが `/workspace/<環境の名前>` であること（環境変数 `APPLAB_APP_DIR` にある）と、作業フォルダが既に Git リポジトリなら「アプリを置く Git リポジトリ」の質問を飛ばして、`git remote -v` で確かめた `origin` を使うことに合わせて直す。clone は作業フォルダが空のときだけ `git clone <URL> .` で行うと書く。直したら `sets/isdd/publish.sh` で、この Mac の中の Git サーバー（コンテナ `applab-set-repo`）のセットを作り直す（push 先の URL は `.env` の `E2E_SET_REPOSITORY_URL` と同じリポジトリ。URL を会話とコミットに書かない）。基盤の設計の対象外なので、設計 ID は無い。
+- 内容: 変更要件定義書 1-2 の「isdd のセットの直し」のとおり、`sets/isdd/claude/CLAUDE.md` と `sets/isdd/first-prompt.md` を、作業フォルダが `/workspace/<環境の名前>` であること（環境変数 `APPLAB_APP_DIR` にある）と、作業フォルダが既に Git リポジトリなら「アプリを置く Git リポジトリ」の質問を飛ばして、`git remote -v` で確かめた `origin` を使うことに合わせて直す。clone は作業フォルダが空のときだけ `git clone <URL> .` で行うと書く。直したら `sets/isdd/publish.sh` で、この Mac の中の Git サーバー（コンテナ `applab-set-repo`）のセットを作り直す（push 先の URL は `.env` の `E2E_SET_REPOSITORY_URL` と同じリポジトリ。URL を会話とコミットに書かない）（誤り。正しい push 先は `config/settings.yaml` の isdd のセットの URL。経緯は末尾の記録）。基盤の設計の対象外なので、設計 ID は無い。
 - 実装する設計 ID: なし（要件外）
 - 完了条件: 2 つの文書に `/workspace` だけの作業フォルダの記述が残っておらず、既に Git リポジトリのときに質問を飛ばす指示がある。`publish.sh` が成功し、セットのリポジトリの最新のコミットに直した 2 つの文書が入っている。
 - 検証の手順: `git grep -n "/workspace" -- sets/isdd` を実行する。`publish.sh` の出力と、セットのリポジトリの `git log -1` を見る。

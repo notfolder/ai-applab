@@ -20,6 +20,7 @@ sets/isdd/publish.sh <セットのリポジトリの push 先の URL> v2.5.0
 ```
 
 この Mac の中の Git サーバー（`external/skill-set-repository/local/README.md`）に置く場合は、先にリポジトリを作る。
+この Git サーバーには E2E のテスト用のセット（`applab-test-set.git`。`.env` の `E2E_SET_REPOSITORY_URL`）もある。isdd のセットの push 先にしない。
 
 ```
 docker exec applab-set-repo sh -c 'git init -q --bare --initial-branch=main /srv/git/isdd-set.git && git -C /srv/git/isdd-set.git config http.receivepack true'
