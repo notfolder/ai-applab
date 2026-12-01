@@ -286,24 +286,28 @@ def test_secrets_from_dotenv(make_user: Callable[..., dict[str, str]]) -> None:
 
 
 def test_missing_dotenv_variable(make_user: Callable[..., dict[str, str]]) -> None:
-    """.env に要る変数が無いときと値が空のときに断ること。"""
-    owner = make_user("missing")
+    """.env に要る変数（APPLAB_AI_KEY）が無いときと値が空のときに断ること。"""
+    owner = make_user("missing", ai=False)
     api = Api(owner["username"], PASSWORD)
+    # 前提: AI の接続方式は「月額契約にログイン」で、AI のキーは登録されていない
+    assert api.put("/api/connection-settings", {"ai_mode": "subscription"}).status_code == 200
     environment = create_environment(api, unique("env"))
     env_id = environment["id"]
     make_workspace_repository(env_id)
-    write_in_environment(env_id, app_path(env_id, ".env"), "APPLAB_AI_KEY=sk-unused-0000\n")
+    write_in_environment(env_id, app_path(env_id, ".env"), "APPLAB_GIT_TOKEN=unused-0000\n")
     before = api.get("/api/connection-settings").json()
-    command = ("settings", "git", "--kind", "github", "--host", "github.com", "--name", "E2E", "--email", "e2e@example.test")
+    assert before["ai_key_masked"] == ""
+    url = MOCK_AI_URL if MODE == "mock" else "https://ai.example.test/v1"
+    command = ("settings", "ai", "--mode", "endpoint", "--url", url)
 
-    # 1. APPLAB_GIT_TOKEN を書かずに実行する
-    assert applab(env_id, *command) == (1, "", ".env に APPLAB_GIT_TOKEN がありません\n")
+    # 1. APPLAB_AI_KEY を書かずに実行する
+    assert applab(env_id, *command) == (1, "", ".env に APPLAB_AI_KEY がありません\n")
 
     # 2. 値を空にして実行する
-    write_in_environment(env_id, app_path(env_id, ".env"), "APPLAB_GIT_TOKEN=\n")
-    assert applab(env_id, *command) == (1, "", ".env に APPLAB_GIT_TOKEN がありません\n")
+    write_in_environment(env_id, app_path(env_id, ".env"), "APPLAB_AI_KEY=\n")
+    assert applab(env_id, *command) == (1, "", ".env に APPLAB_AI_KEY がありません\n")
 
-    # 接続設定は変わらない
+    # 接続設定は変わらない（基盤の接続設定 API で確かめる）
     assert api.get("/api/connection-settings").json() == before
 
 
