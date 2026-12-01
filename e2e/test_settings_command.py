@@ -12,6 +12,8 @@ import httpx
 import smbclient
 from conftest import (
     ADMIN_PASSWORD,
+    APP_GIT_HOST,
+    APP_GIT_TOKEN,
     ADMIN_USERNAME,
     BASE,
     CREATE_TIMEOUT,
@@ -24,9 +26,11 @@ from conftest import (
     body_text,
     configure_ai,
     create_environment,
+    create_public_app_repository,
     delete_environment,
     make_workspace_repository,
     open_page,
+    run_in_app_git,
     run_in_environment,
     smb_path,
     smb_session,
@@ -309,6 +313,103 @@ def test_missing_dotenv_variable(make_user: Callable[..., dict[str, str]]) -> No
 
     # 接続設定は変わらない（基盤の接続設定 API で確かめる）
     assert api.get("/api/connection-settings").json() == before
+
+
+def _settings_show(environment_id: int) -> dict[str, str]:
+    """applab settings show の出力を、項目名と値の辞書にする。"""
+    code, out, err = applab(environment_id, "settings", "show")
+    assert code == 0, err
+    return dict(line.split("\t", 1) for line in _lines(out))
+
+
+def test_git_settings_without_token(make_user: Callable[..., dict[str, str]]) -> None:
+    """applab settings git で、GitHub はホスト名なしで、トークンは任意で登録でき、トークンを消せ、
+    トークンなしで clone と本番環境の作成ができること。"""
+    owner = make_user("notoken")
+    api = Api(owner["username"], PASSWORD)
+    assert api.get("/api/connection-settings").json()["git_kind"] == ""
+    x = create_environment(api, unique("env"))
+    env_id = x["id"]
+    name, email = "トークンなし 太郎", "notoken@example.test"
+    changed = (0, "接続設定を変えました。環境を停止して再開すると反映されます\n", "")
+
+    # 1. 作業フォルダの外（/tmp）で、GitHub をホスト名なしで登録する
+    assert applab(env_id, "settings", "git", "--kind", "github", "--name", name, "--email", email, cwd="/tmp") == changed
+    shown = _settings_show(env_id)
+    assert (shown["Git の種類"], shown["Git のホスト名"], shown["Git のアクセストークン"]) == ("GitHub", "github.com", "未登録")
+
+    # 2. GitHub にホスト名を付ける → 断られる
+    github_with_host = ("settings", "git", "--kind", "github", "--host", "github.com", "--name", name, "--email", email)
+    assert applab(env_id, *github_with_host) == (1, "", "GitHub ではホスト名を指定しません\n")
+
+    # 3. 作業フォルダの .env にトークンを書き、GitLab（H）で登録する → トークンは末尾 4 文字で出る
+    make_workspace_repository(env_id)
+    gitlab = ("settings", "git", "--kind", "gitlab", "--host", APP_GIT_HOST, "--name", name, "--email", email)
+    write_in_environment(env_id, app_path(env_id, ".env"), f"APPLAB_GIT_TOKEN={APP_GIT_TOKEN}\n")
+    assert applab(env_id, *gitlab) == changed
+    masked = _settings_show(env_id)["Git のアクセストークン"]
+    assert masked.endswith(APP_GIT_TOKEN[-4:]) and APP_GIT_TOKEN not in masked
+
+    # 4. .env から APPLAB_GIT_TOKEN を消して同じコマンドを実行する → トークンは残る
+    write_in_environment(env_id, app_path(env_id, ".env"), "OTHER=1\n")
+    assert applab(env_id, *gitlab) == changed
+    assert _settings_show(env_id)["Git のアクセストークン"] == masked
+
+    # 5. .env にトークンを書いたまま --clear-token を付ける → 断られる
+    write_in_environment(env_id, app_path(env_id, ".env"), f"APPLAB_GIT_TOKEN={APP_GIT_TOKEN}\n")
+    assert applab(env_id, *gitlab, "--clear-token") == (
+        1,
+        "",
+        "アクセストークンを消すときは、新しいアクセストークンを入れないでください\n",
+    )
+    assert _settings_show(env_id)["Git のアクセストークン"] == masked
+
+    # 6. .env から APPLAB_GIT_TOKEN を消し、--clear-token を付ける → トークンは「未登録」
+    write_in_environment(env_id, app_path(env_id, ".env"), "OTHER=1\n")
+    assert applab(env_id, *gitlab, "--clear-token") == changed
+    assert _settings_show(env_id)["Git のアクセストークン"] == "未登録"
+
+    # 7. 認証なしで読めるリポジトリ R を指定して環境 appy を作る → 稼働中になり、作業フォルダに R のファイルがある
+    repository = unique("public-src")
+    r_url = create_public_app_repository(repository)
+    code, output = run_in_app_git(
+        "set -e; rm -rf /tmp/seed && git init -q -b main /tmp/seed && cd /tmp/seed"
+        " && echo 'トークンなしの clone' > README.md && git add README.md"
+        " && git -c user.name=e2e -c user.email=e2e@example.test commit -q -m first"
+        f" && git push -q /srv/git/{repository}.git main && rm -rf /tmp/seed"
+    )
+    assert code == 0, output
+    code, out, err = applab(env_id, "env", "create", "appy", "--repository", r_url)
+    assert (code, out.strip()) == (0, "依頼を受け付けました"), out + err
+    _wait_env_state(env_id, "appy", "稼働中", CREATE_TIMEOUT)
+    appy = next(e for e in api.get("/api/environments").json() if e["name"] == "appy")
+    assert "トークンなしの clone" in run_in_environment(appy["id"], "cat README.md")[1]
+
+    # 8. X の作業フォルダの origin を H の空のリポジトリにし、ヘッダーを付けずに main を push して、本番環境を作る
+    h_url = create_public_app_repository()
+    code, output = run_in_environment(
+        env_id,
+        "git -c user.name=e2e -c user.email=e2e@example.test commit -q --allow-empty -m first"
+        f" && git remote add origin {h_url} && GIT_TERMINAL_PROMPT=0 git push -q origin HEAD:refs/heads/main",
+    )
+    assert code == 0, output
+    code, out, err = applab(env_id, "prod", "create")
+    assert (code, out.strip()) == (0, "依頼を受け付けました"), out + err
+    wait_until(lambda: applab(env_id, "prod", "show")[0] == 0, 60, 2, what="applab prod show で本番環境が見えること")
+
+    # 終わりに、作った本番環境と appy を消す
+    wait_until(
+        lambda: (body := api.get(f"/api/environments/{env_id}/production").json()) and not body.get("busy"),
+        180,
+        2,
+        what="本番環境の作成が終わること",
+    )
+    code, out, err = applab(env_id, "prod", "delete", "--yes")
+    assert code == 0, out + err
+    wait_until(
+        lambda: api.get(f"/api/environments/{env_id}/production").status_code == 404, 180, 2, what="本番環境の削除"
+    )
+    delete_environment(api, appy)
 
 
 # ---- コマンドによる利用者の管理 ----
