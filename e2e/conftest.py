@@ -392,6 +392,26 @@ def create_app_repository(name: Optional[str] = None) -> str:
     return app_git_url(repository)
 
 
+def create_public_app_repository(name: Optional[str] = None) -> str:
+    """E2E の Git サーバーに、認証なしで読み書きできる、既定のブランチ main の空のリポジトリを作る。
+
+    名前を ``public-`` で始め、認証の無い要求でも push を受け付けるよう、リポジトリの設定の
+    ``http.receivepack`` を真にする。
+
+    Returns:
+        環境の中から届く URL。
+    """
+    repository = name or unique("public-app")
+    assert repository.startswith("public-")
+    container = stack_container("app-git")
+    path = f"/srv/git/{repository}.git"
+    result = container.exec_run(["git", "init", "-q", "--bare", "--initial-branch=main", path])
+    assert result.exit_code == 0, result.output
+    result = container.exec_run(["git", "-C", path, "config", "http.receivepack", "true"])
+    assert result.exit_code == 0, result.output
+    return app_git_url(repository)
+
+
 def run_in_app_git(command: str) -> tuple[int, str]:
     """E2E の Git サーバーのコンテナの中でコマンドを実行する（別の作業コピーからの push などの準備）。"""
     result = stack_container("app-git").exec_run(["sh", "-c", command])
