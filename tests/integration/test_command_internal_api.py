@@ -737,7 +737,7 @@ def test_AIの接続方式の変更はGitの部分を残す(platform, taro, insi
 
 def test_Gitの接続先の変更とnone(platform, taro, inside, env):
     _environment_id, headers = env
-    payload = {"kind": "github", "host": "github.com", "token": "ghp-3333", "name": "Taro", "email": "taro@example.com"}
+    payload = {"kind": "github", "token": "ghp-3333", "name": "Taro", "email": "taro@example.com"}
     assert inside.put("/internal/connection-settings/git", json=payload, headers=headers).status_code == 200
     body = taro.get("/api/connection-settings").json()
     assert (body["ai_mode"], body["git_kind"], body["git_token_masked"]) == ("subscription", "github", "****3333")
@@ -753,6 +753,9 @@ def test_Gitの接続先の変更とnone(platform, taro, inside, env):
         ("ai", {"mode": "endpoint", "url": "https://ai.test/v1", "key": "k" * 501}, "キーは 1〜500 文字で入力してください"),
         ("git", {"kind": "gitlab", "host": "gitlab.test", "token": "t", "name": "T", "email": "bad"}, "メールアドレスの形式が正しくありません"),
         ("git", {"kind": "gitlab", "host": "bad host", "token": "t", "name": "T", "email": "t@example.com"}, "Git のホスト名を入力してください"),
+        ("git", {"kind": "bitbucket"}, "Git の種類は GitLab か GitHub を選んでください"),
+        ("git", {"kind": "github", "host": "github.com", "name": "T", "email": "t@example.com"}, "GitHub ではホスト名を指定しません"),
+        ("git", {"kind": "gitlab", "host": "gitlab.test", "token": "t", "clear_token": True, "name": "T", "email": "t@example.com"}, "アクセストークンを消すときは、新しいアクセストークンを入れないでください"),
     ],
 )
 def test_接続設定の変更は画面と同じ文言で断る(platform, taro, inside, env, path, payload, message):
@@ -760,6 +763,21 @@ def test_接続設定の変更は画面と同じ文言で断る(platform, taro, 
     before = taro.get("/api/connection-settings").json()
     assert_error(inside.put(f"/internal/connection-settings/{path}", json=payload, headers=headers), 400, message)
     assert taro.get("/api/connection-settings").json() == before
+
+
+def test_Gitの接続先の変更はGitHubでホスト名なし_トークンなしで登録でき_トークンを消せる(platform, taro, inside, env):
+    _environment_id, headers = env
+    payload = {"kind": "github", "name": "Taro", "email": "taro@example.com"}
+    assert inside.put("/internal/connection-settings/git", json=payload, headers=headers).status_code == 200
+    body = taro.get("/api/connection-settings").json()
+    assert (body["git_kind"], body["git_host"], body["git_token_masked"]) == ("github", "github.com", "")
+    payload = {"kind": "gitlab", "host": "gitlab.test", "token": "glpat-7777", "name": "Taro", "email": "taro@example.com"}
+    assert inside.put("/internal/connection-settings/git", json=payload, headers=headers).status_code == 200
+    assert inside.put("/internal/connection-settings/git", json={**payload, "token": ""}, headers=headers).status_code == 200
+    assert taro.get("/api/connection-settings").json()["git_token_masked"] == "****7777"
+    response = inside.put("/internal/connection-settings/git", json={**payload, "token": "", "clear_token": True}, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["git_token_masked"] == ""
 
 
 def test_AIの接続方式が未登録ならGitの変更は断る(platform, inside):
@@ -770,7 +788,7 @@ def test_AIの接続方式が未登録ならGitの変更は断る(platform, insi
 
     with session_scope(platform.services.sessions) as db:
         db.delete(db.get(ConnectionSettings, platform.row(environment_id)["owner_id"]))
-    payload = {"kind": "github", "host": "github.com", "token": "ghp-1", "name": "H", "email": "h@example.com"}
+    payload = {"kind": "github", "token": "ghp-1", "name": "H", "email": "h@example.com"}
     response = inside.put("/internal/connection-settings/git", json=payload, headers=token_of(platform, environment_id))
     assert_error(response, 400, "AI の接続方式を選んでください")
 
@@ -1260,3 +1278,7 @@ def test_本番環境があるあいだはコマンドでもGitの接続先を�
     response = inside.put("/internal/connection-settings/git", json=payload, headers=headers)
     assert response.status_code == 200, response.text
     assert taro.get("/api/connection-settings").json()["git_host"] == "gitlab.example.test"
+    # トークンだけを消す変更は、本番環境があるあいだも受け付ける
+    response = inside.put("/internal/connection-settings/git", json={**payload, "token": "", "clear_token": True}, headers=headers)
+    assert response.status_code == 200, response.text
+    assert taro.get("/api/connection-settings").json()["git_token_masked"] == ""
