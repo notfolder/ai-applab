@@ -7,3 +7,5 @@ node_modules/
 frontend/dist/
 __pycache__/
 .pytest_cache/
+# Qiita に投稿するスキル（qiita-post）の投稿の記録。非公開で投稿してから公開するまでの間だけ使うので、管理しない
+.qiita-post.json
