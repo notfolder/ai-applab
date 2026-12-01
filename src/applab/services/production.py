@@ -20,6 +20,7 @@ from applab.errors import DomainError, busy, invalid, not_environment_owner
 from applab.models import ConnectionSettings, Environment, ProductionEnvironment, ReleasedVersion
 from applab.services import notifications
 from applab.services.app_probe import AppProbe
+from applab.services.connection_settings import read_git_connection
 from applab.services.notifications import NotificationService
 from applab.services.production_dotenv import ProductionDotenvService
 from applab.services.production_provisioner import ProductionProvisioner
@@ -322,21 +323,16 @@ class ProductionService:
                 raise not_environment_owner()
             if environment.production is not None:
                 raise invalid(ALREADY_EXISTS)
-            connection = db.get(ConnectionSettings, environment.owner_id)
-            if (
-                connection is None
-                or not connection.git_kind
-                or not connection.git_host
-                or not connection.git_token
-                or not connection.git_user_email
-            ):
+            # Git の接続先は種類とメールアドレスで判断する（アクセストークンは問わない）
+            git = read_git_connection(db.get(ConnectionSettings, environment.owner_id))
+            if not git["kind"] or not git["host"] or not git["user_email"]:
                 raise invalid(NO_GIT_AND_ADDRESS)
             if environment.state != "running":
                 raise invalid(ENVIRONMENT_NOT_RUNNING_FOR_CREATE)
             if environment.busy_operation == "delete":
                 raise busy()
             environment_name = environment.name
-            git_host, git_token = connection.git_host, connection.git_token
+            git_host, git_token = git["host"], git["token"]
         self.remote_branches.check_pushed(environment_id, environment_name, git_host, git_token, require_commit=True)
         summary: Optional[dict[str, Any]] = None
         for _attempt in range(ALLOCATION_RETRIES):
@@ -411,9 +407,8 @@ class ProductionService:
             if environment.state != "running":
                 raise invalid(ENVIRONMENT_NOT_RUNNING)
             environment_name = environment.name
-            connection = db.get(ConnectionSettings, environment.owner_id)
-            git_host = connection.git_host if connection is not None else None
-            git_token = connection.git_token if connection is not None else None
+            git = read_git_connection(db.get(ConnectionSettings, environment.owner_id))
+            git_host, git_token = git["host"], git["token"]
         branch = self.remote_branches.check_pushed(
             environment_id, environment_name, git_host, git_token, require_commit=False, field="commit"
         )

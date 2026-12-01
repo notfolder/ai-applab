@@ -831,3 +831,49 @@ def test_詳細の既定のブランチの名前(ctx, running):
         "name": None,
         "message": "環境が停止中のため分かりません",
     }
+
+
+# ---- アクセストークンを問わない作成と、接続設定の Git の値の読み取り ----
+
+
+def spy_check_pushed(ctx, monkeypatch, call_original=True):
+    """RemoteBranchChecker の push 済みの確かめに渡されたホスト名とトークンを記録する。"""
+    seen = []
+    original = ctx.service.remote_branches.check_pushed
+
+    def spy(environment_id, environment_name, git_host, git_token, *args, **kwargs):
+        seen.append((git_host, git_token))
+        if not call_original:
+            return "main"
+        return original(environment_id, environment_name, git_host, git_token, *args, **kwargs)
+
+    monkeypatch.setattr(ctx.service.remote_branches, "check_pushed", spy)
+    return seen
+
+
+def test_トークンの無い接続設定でも本番環境を作れ_確かめにトークンは空で渡す(ctx, monkeypatch):
+    with session_scope(ctx.sessions) as db:
+        db.get(ConnectionSettings, ctx.owner).git_token = None
+    seen = spy_check_pushed(ctx, monkeypatch)
+    create(ctx)
+    assert seen == [("git.test", "")]
+
+
+def test_Gitの種類が無ければトークンがあっても作れない(ctx):
+    with session_scope(ctx.sessions) as db:
+        connection = db.get(ConnectionSettings, ctx.owner)
+        connection.git_kind = None
+    error = error_of(lambda: create(ctx))
+    assert (error.status, error.message) == (400, "接続設定に Git の接続先とメールアドレスを登録してください")
+
+
+def test_種類がGitHubなら作成とリリースの確かめにgithub_comとトークンを渡す(ctx, monkeypatch):
+    with session_scope(ctx.sessions) as db:
+        connection = db.get(ConnectionSettings, ctx.owner)
+        connection.git_kind = "github"
+        connection.git_host = "git.example.test"
+    seen = spy_check_pushed(ctx, monkeypatch, call_original=False)
+    production_id = create(ctx)
+    add_app(ctx, production_id)
+    release(ctx)
+    assert seen == [("github.com", "token-0001"), ("github.com", "token-0001")]
