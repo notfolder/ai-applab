@@ -262,6 +262,13 @@ issue: GitHub #9（ブランチ `issue-9-combinable-skill-sets`）
 - 完了条件: 単体テストと結合テストが全件合格。`bash scripts/isdd/check.sh` がエラー 0 件。
 - 検証の手順: `docker compose --profile test run --rm unit pytest tests` を実行する。
 
+## 32. 共通のスキル platform-settings の説明に `.env` を扱うときを足す（2026-12-03 に足した作業）
+
+- 内容: `environment/common-skills/platform-settings/SKILL.md` の先頭の `description` に、持ち主が `.env` を見たい・直したいと言ったときと、秘密（トークン、パスワード、キー）を扱うときにも使うことを足す（変更設計書 9-1 の共通のスキルの中身の表の `platform-settings` の行）。200 文字の上限があればそれを守る。本文は変えない。続けて、E2E の `test_dotenv_link_guide` を `mock` モードで 1 回、`real` モードで 1 回流す（`real` モードは依頼者の承認済みの範囲。流す前と後に NAS の検証用フォルダの一覧を取る）。`real` モードで落ちたら、AI の返事と会話の記録を集めて報告する。
+- 実装する設計 ID: `DS-OP-COMMON-SKILLS-WITH-DOTENV-LINK-GUIDE`
+- 完了条件: 単体テストと結合テストが全件合格。`bash scripts/isdd/check.sh` がエラー 0 件。`test_dotenv_link_guide` が `mock` モードで合格。`real` モードの結果（合格、または落ちた理由）が分かっている。
+- 検証の手順: `docker compose --profile test run --rm unit pytest tests` と、上の 2 回の E2E を実行する。
+
 ## 変更フローで直した要件
 
 要件の中身は直していない。次の表記の直しが要る（2026-12-02 の設計で、整合チェックが削除した 5 つの要件を未対応と報告したため。依頼者の承認を得て直したら、直した日と確認の扱いをこの節に書く）。
