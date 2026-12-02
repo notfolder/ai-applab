@@ -28,7 +28,7 @@ USAGE = """使い方:
   applab share remove <ユーザー名> [--env <環境>]
   applab env list
   applab env show [--env <環境>]
-  applab env create <名前> [--set <セット>] [--repository <URL>]
+  applab env create <名前> [--set <セット>]... [--repository <URL>]
   applab env stop [--env <環境>]
   applab env resume --env <環境>
   applab env delete [--env <環境>] [--yes]
@@ -108,6 +108,8 @@ VALUE_OPTIONS = (
     "--cpus",
 )
 FLAG_OPTIONS = ("--yes", "--read-only", "--admin", "--prod", "--clear-token")
+# 何回でも付けられるオプション（値を付けた順の一覧にする）
+REPEATABLE_OPTIONS = ("--set",)
 
 VISIBILITY_LABELS = {"all": "登録者全員", "specified": "指定した人だけ"}
 PERMISSION_LABELS = {"read": "読み取りだけ", "write": "読み書き"}
@@ -171,7 +173,10 @@ class _UsageError(Exception):
 
 
 def _parse(args: Sequence[str]) -> tuple[list[str], dict[str, Any]]:
-    """引数を、位置の引数とオプションに分ける。知らないオプションや値の無いオプションは使い方の誤りにする。"""
+    """引数を、位置の引数とオプションに分ける。知らないオプションや値の無いオプションは使い方の誤りにする。
+
+    何回でも付けられるオプション（``--set``）は、値を付けた順の一覧にする。
+    """
     positional: list[str] = []
     options: dict[str, Any] = {}
     index = 0
@@ -182,7 +187,10 @@ def _parse(args: Sequence[str]) -> tuple[list[str], dict[str, Any]]:
         elif arg in VALUE_OPTIONS:
             if index + 1 >= len(args) or args[index + 1] in VALUE_OPTIONS + FLAG_OPTIONS:
                 raise _UsageError()
-            options[arg] = args[index + 1]
+            if arg in REPEATABLE_OPTIONS:
+                options.setdefault(arg, []).append(args[index + 1])
+            else:
+                options[arg] = args[index + 1]
             index += 1
         elif arg.startswith("--"):
             raise _UsageError()
@@ -204,6 +212,12 @@ def _env_query(options: dict[str, Any]) -> Optional[dict[str, str]]:
     if options.get("--prod"):
         query["prod"] = "1"
     return query or None
+
+
+def _set_names_label(set_names: Any) -> str:
+    """基盤が返したセットの名前の一覧を「, 」で並べる。一覧が空なら ``-``。"""
+    names = [str(name) for name in set_names or []]
+    return ", ".join(names) if names else "-"
 
 
 def _production_label(summary: Any) -> str:
@@ -333,7 +347,7 @@ def _env(action: str, positional: list[str], options: dict[str, Any], out: TextI
         for environment in call_platform("GET", "/internal/environments") or []:
             row = [
                 environment.get("name", ""),
-                environment.get("set_name") or "-",
+                _set_names_label(environment.get("set_names")),
                 STATE_LABELS.get(environment.get("state"), str(environment.get("state", ""))),
                 environment.get("app_count", 0),
             ]
@@ -350,7 +364,7 @@ def _env(action: str, positional: list[str], options: dict[str, Any], out: TextI
             lines.append(("エラー", detail.get("error_message")))
         lines.extend(
             [
-                ("セット", detail.get("set_name") or "-"),
+                ("セット", _set_names_label(detail.get("set_names"))),
                 ("環境の画面", detail.get("screen_url", "")),
             ]
         )
@@ -368,7 +382,7 @@ def _env(action: str, positional: list[str], options: dict[str, Any], out: TextI
         return 0
     if action == "create":
         _expect(positional, options, 1, ("--set", "--repository"))
-        payload = {"name": positional[0], "set_name": options.get("--set")}
+        payload = {"name": positional[0], "set_names": list(options.get("--set") or [])}
         if options.get("--repository") is not None:
             payload["repository_url"] = options.get("--repository")
         call_platform("POST", "/internal/environments", payload)
@@ -603,7 +617,7 @@ def _set(action: str, positional: list[str], options: dict[str, Any], out: TextI
     if not sets:
         print("セットはありません", file=out)
     for entry in sets:
-        print(f"{entry.get('name', '')}\t{entry.get('description', '')}", file=out)
+        print(f"{entry.get('name', '')}\t{entry.get('description') or ''}\t{entry.get('group') or ''}", file=out)
     return 0
 
 

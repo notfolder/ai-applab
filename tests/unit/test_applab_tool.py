@@ -180,16 +180,16 @@ def test_share_remove(platform):
 
 def test_env_listは名前_セット_状態_公開アプリの数_新しい版の知らせ(platform):
     platform.responses[("GET", "/internal/environments")] = [
-        {"name": "dev-env", "set_name": None, "state": "running", "app_count": 1, "has_set_update": False},
-        {"name": "set-env", "set_name": "isdd", "state": "stopped", "app_count": 0, "has_set_update": True},
-        {"name": "new-env", "set_name": None, "state": "creating", "app_count": 0},
-        {"name": "bad-env", "set_name": None, "state": "error", "app_count": 0},
+        {"name": "dev-env", "set_names": [], "state": "running", "app_count": 1, "has_set_update": False},
+        {"name": "set-env", "set_names": ["isdd", "guide"], "state": "stopped", "app_count": 0, "has_set_update": True},
+        {"name": "new-env", "set_names": [], "state": "creating", "app_count": 0},
+        {"name": "bad-env", "state": "error", "app_count": 0},
     ]
     assert run("env", "list") == (
         0,
         [
             "dev-env\t-\t稼働中\t1\t本番環境なし",
-            "set-env\tisdd\t停止中\t0\t本番環境なし\tセットに新しい版があります",
+            "set-env\tisdd, guide\t停止中\t0\t本番環境なし\tセットに新しい版があります",
             "new-env\t-\t作成中\t0\t本番環境なし",
             "bad-env\t-\tエラー\t0\t本番環境なし",
         ],
@@ -200,7 +200,7 @@ def test_env_listは名前_セット_状態_公開アプリの数_新しい版�
 def test_env_showは1行に1項目(platform):
     platform.responses[("GET", "/internal/environment")] = {
         "state": "running",
-        "set_name": "isdd",
+        "set_names": ["isdd", "guide"],
         "screen_url": "http://applab.test:21000/",
         "apps": [APP],
         "share": {"path": "\\\\applab.test\\taro-dev-env"},
@@ -211,7 +211,7 @@ def test_env_showは1行に1項目(platform):
         0,
         [
             "状態\t稼働中",
-            "セット\tisdd",
+            "セット\tisdd, guide",
             "環境の画面\thttp://applab.test:21000/",
             "公開アプリ\tweb-app\thttp://applab.test:20000/",
             "SMB 共有\t\\\\applab.test\\taro-dev-env",
@@ -223,13 +223,34 @@ def test_env_showは1行に1項目(platform):
     )
 
 
-def test_env_createは名前とセットを送る(platform):
+def test_env_createは名前とセットの名前の配列を送る(platform):
     assert run("env", "create", "new-env", "--set", "isdd") == (0, [ACCEPTED], [])
+    assert run("env", "create", "multi-env", "--set", "guide", "--set", "isdd", "--set", "guide") == (0, [ACCEPTED], [])
     assert run("env", "create", "plain-env") == (0, [ACCEPTED], [])
     assert platform.calls == [
-        ("POST", "/internal/environments", {"name": "new-env", "set_name": "isdd"}, None),
-        ("POST", "/internal/environments", {"name": "plain-env", "set_name": None}, None),
+        ("POST", "/internal/environments", {"name": "new-env", "set_names": ["isdd"]}, None),
+        ("POST", "/internal/environments", {"name": "multi-env", "set_names": ["guide", "isdd", "guide"]}, None),
+        ("POST", "/internal/environments", {"name": "plain-env", "set_names": []}, None),
     ]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["env", "create", "new-env", "--set"], ["env", "create", "new-env", "--set", "--set", "isdd"]],
+)
+def test_env_createの値の無いsetは使い方(platform, argv):
+    code, out, err = run(*argv)
+    assert (code, out) == (1, [])
+    assert "\n".join(err) == tool.USAGE.rstrip("\n")
+    assert platform.calls == []
+
+
+def test_env_createで基盤が断ったら文言を標準エラー出力に出して終了コード1(monkeypatch):
+    message = "isdd と ai-dlc は同時に選べません（グループ: AI開発フロー）"
+    monkeypatch.setattr(tool, "call_platform", Platform(error=message))
+    assert run("env", "create", "new-env", "--set", "isdd", "--set", "ai-dlc") == (1, [], [message])
+    monkeypatch.setattr(tool, "call_platform", Platform(error="そのセットはありません: foo"))
+    assert run("env", "create", "new-env", "--set", "foo") == (1, [], ["そのセットはありません: foo"])
 
 
 @pytest.mark.parametrize("argv", [["env", "stop"], ["env", "stop", "--env", "dev-env"]])
@@ -334,9 +355,15 @@ def test_NASの依頼が断られたら知らせのあと理由を出して終�
 # ---- セット ----
 
 
-def test_set_list(platform):
-    platform.responses[("GET", "/internal/skill-sets")] = {"skill_sets": [{"name": "isdd", "description": "isdd で作る"}]}
-    assert run("set", "list") == (0, ["isdd\tisdd で作る"], [])
+def test_set_listは名前と説明とグループをタブで区切る(platform):
+    platform.responses[("GET", "/internal/skill-sets")] = {
+        "skill_sets": [
+            {"name": "isdd", "description": "isdd で作る", "group": "AI開発フロー"},
+            {"name": "guide", "description": "", "group": ""},
+            {"name": "old", "description": "説明"},
+        ]
+    }
+    assert run("set", "list") == (0, ["isdd\tisdd で作る\tAI開発フロー", "guide\t\t", "old\t説明\t"], [])
     platform.responses[("GET", "/internal/skill-sets")] = {"skill_sets": []}
     assert run("set", "list") == (0, ["セットはありません"], [])
 
@@ -912,8 +939,8 @@ def test_prodを付けたNASのマウントは本番環境を作り直す知ら�
 
 def test_env_listとshowに本番環境の状態(platform):
     platform.responses[("GET", "/internal/environments")] = [
-        {"name": "stock", "set_name": None, "state": "running", "app_count": 1, "production": {"state": "running"}},
-        {"name": "other", "set_name": "isdd", "state": "stopped", "app_count": 0, "production": None, "has_set_update": True},
+        {"name": "stock", "set_names": [], "state": "running", "app_count": 1, "production": {"state": "running"}},
+        {"name": "other", "set_names": ["isdd"], "state": "stopped", "app_count": 0, "production": None, "has_set_update": True},
     ]
     assert run("env", "list")[1] == ["stock\t-\t稼働中\t1\t稼働中", "other\tisdd\t停止中\t0\t本番環境なし\tセットに新しい版があります"]
     platform.responses[("GET", "/internal/environment")] = {
@@ -956,9 +983,9 @@ def test_env_createはrepositoryの値をリポジトリのURLとして送り付
     assert run("env", "create", "appz", "--set", "isdd", "--repository", url) == (0, [ACCEPTED], [])
     assert run("env", "create", "plain") == (0, [ACCEPTED], [])
     assert platform.calls == [
-        ("POST", "/internal/environments", {"name": "appy", "set_name": None, "repository_url": url}, None),
-        ("POST", "/internal/environments", {"name": "appz", "set_name": "isdd", "repository_url": url}, None),
-        ("POST", "/internal/environments", {"name": "plain", "set_name": None}, None),
+        ("POST", "/internal/environments", {"name": "appy", "set_names": [], "repository_url": url}, None),
+        ("POST", "/internal/environments", {"name": "appz", "set_names": ["isdd"], "repository_url": url}, None),
+        ("POST", "/internal/environments", {"name": "plain", "set_names": []}, None),
     ]
 
 
@@ -971,7 +998,7 @@ def test_env_showはエラーの理由とプロジェクトの登録の警告を
     platform.responses[("GET", "/internal/environment")] = {
         "state": "error",
         "error_message": "リポジトリを clone できませんでした: リポジトリが見つかりません。URL と読む権限を確かめてください",
-        "set_name": None,
+        "set_names": [],
         "screen_url": "http://applab.test:21000/",
         "apps": [],
         "share": {"path": "\\\\applab.test\\taro-appx"},
@@ -1005,5 +1032,5 @@ def test_prod_showはリモートの既定のブランチの行を最後の結�
     assert out[4:6] == ["最後の結果\tリリースしました", line]
 
 
-def test_使い方にrepositoryがある():
-    assert "applab env create <名前> [--set <セット>] [--repository <URL>]" in tool.USAGE
+def test_使い方にsetの繰り返しとrepositoryがある():
+    assert "applab env create <名前> [--set <セット>]... [--repository <URL>]" in tool.USAGE

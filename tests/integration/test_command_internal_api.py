@@ -970,7 +970,7 @@ def test_コマンドで公開アプリと開ける人と共有の権限を設�
 def test_コマンドで環境を操作できる(platform, taro, env, command, jiro):
     environment_id, _headers = env
     create_env(jiro, "jiro-env")
-    assert command("set", "list") == (0, ["base-set\t基本のセット"], [])
+    assert command("set", "list") == (0, ["base-set\t基本のセット\t"], [])
     assert command("env", "create", "new-env", "--set", "base-set") == (0, ["依頼を受け付けました"], [])
     assert command("env", "list")[1] == ["dev-env\t-\t稼働中\t0\t本番環境なし", "new-env\tbase-set\t稼働中\t0\t本番環境なし"]
     assert command("env", "stop", "--env", "new-env") == (0, ["依頼を受け付けました"], [])
