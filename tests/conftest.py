@@ -653,9 +653,11 @@ class Platform:
             self.services.connection_settings.save(user["id"], {"ai_mode": "subscription"})
         return int(user["id"])
 
-    def create_environment(self, user_id: int, name: str = "dev-env", set_name: Optional[str] = None) -> int:
-        """環境を作り、環境の番号を返す。"""
-        return int(self.services.environments.create_environment(user_id, name, set_name)["id"])
+    def create_environment(self, user_id: int, name: str = "dev-env", set_names: Any = None) -> int:
+        """環境を作り、環境の番号を返す。セットの名前は 1 つなら文字列で渡してもよい。"""
+        if isinstance(set_names, str):
+            set_names = [set_names]
+        return int(self.services.environments.create_environment(user_id, name, set_names)["id"])
 
     def row(self, environment_id: int) -> Optional[dict[str, Any]]:
         """環境の行を、カラムの名前と値の辞書で返す。無ければ None。"""

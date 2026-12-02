@@ -317,7 +317,14 @@ def test_呼び出した環境の言語を読めなければ英語で作る(plat
 
 def test_コマンドの作成も画面と同じ規則で断る(commands, caller):
     assert raised(lambda: commands.create_environment(caller, "dev-env", None)) == (400, "その名前の環境があります")
-    assert raised(lambda: commands.create_environment(caller, "new-env", "none-set")) == (400, "そのセットはありません")
+    assert raised(lambda: commands.create_environment(caller, "new-env", ["none-set"])) == (
+        400,
+        "そのセットはありません: none-set",
+    )
+    assert raised(lambda: commands.create_environment(caller, "new-env", "base-set")) == (
+        400,
+        "セットの指定が正しくありません",
+    )
     assert raised(lambda: commands.create_environment(caller, "Bad Name", None))[0] == 400
 
 

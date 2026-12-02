@@ -352,9 +352,16 @@ def test_作成で受け取った画面の言語を環境の用意の実行に�
     received = []
     original = platform.services.provisioner.run_provisioning
 
-    def record(environment_id, first, obsolete_volumes=(), ui_language="en", repository_url=""):
+    def record(environment_id, first, obsolete_volumes=(), ui_language="en", repository_url="", set_names=()):
         received.append((first, ui_language))
-        original(environment_id, first, obsolete_volumes, ui_language=ui_language, repository_url=repository_url)
+        original(
+            environment_id,
+            first,
+            obsolete_volumes,
+            ui_language=ui_language,
+            repository_url=repository_url,
+            set_names=set_names,
+        )
 
     monkeypatch.setattr(platform.services.provisioner, "run_provisioning", record)
     environments = platform.services.environments
@@ -610,9 +617,16 @@ def test_作成で受け取ったリポジトリのURLは前後の空白を取�
     received = []
     original = platform.services.provisioner.run_provisioning
 
-    def record(environment_id, first, obsolete_volumes=(), ui_language="en", repository_url=""):
+    def record(environment_id, first, obsolete_volumes=(), ui_language="en", repository_url="", set_names=()):
         received.append(repository_url)
-        original(environment_id, first, obsolete_volumes, ui_language=ui_language, repository_url=repository_url)
+        original(
+            environment_id,
+            first,
+            obsolete_volumes,
+            ui_language=ui_language,
+            repository_url=repository_url,
+            set_names=set_names,
+        )
 
     monkeypatch.setattr(platform.services.provisioner, "run_provisioning", record)
     environments = platform.services.environments
@@ -626,7 +640,9 @@ def test_リポジトリのURLは名前の形式のすぐあとに確かめる(p
     environments = platform.services.environments
     error = creation_error(lambda: environments.create_environment(owner, "x", repository_url="-x"))
     assert (error.message, error.field) == ("名前は半角の英小文字、数字、ハイフンで 3〜30 文字にしてください", "name")
-    error = creation_error(lambda: environments.create_environment(owner, "new-env", "no-such-set", repository_url="-x"))
+    error = creation_error(
+        lambda: environments.create_environment(owner, "new-env", ["no-such-set"], repository_url="-x")
+    )
     assert (error.message, error.field) == (URL_FORM, "repository_url")
 
 
@@ -665,10 +681,9 @@ def test_URLの誤りの文言(platform, owner):
 
 
 def test_詳細の警告の並びとプロジェクトの登録の文言(platform, owner, running):
-    platform.set_row(running, warning_first_conversation=True, warning_nas=True, warning_docker=True, warning_project=True)
+    platform.set_row(running, warning_nas=True, warning_docker=True, warning_project=True)
     detail = platform.services.environments.get_detail(owner, running)
     assert detail["warnings"] == [
-        "最初の会話を開始できませんでした",
         "NAS に接続できませんでした",
         "Docker を起動できませんでした",
         "claudecodeui にプロジェクトを登録できませんでした。環境の画面で /workspace/dev-env を開いてください",
@@ -692,3 +707,136 @@ def platform_result(code, output):
     from conftest import ExecResult
 
     return ExecResult(code, output)
+
+
+# ---- セットを選んだ環境の作成、一覧と詳細のセットの名前、削除 ----
+
+
+@pytest.fixture
+def sets_platform(make_platform):
+    platform = make_platform(
+        skill_sets=[
+            {"name": "first", "url": "http://git.test/first.git"},
+            {"name": "second", "url": "http://git.test/second.git", "group": "G"},
+            {"name": "third", "url": "http://git.test/third.git", "group": "G"},
+        ]
+    )
+    platform.git.repositories = {
+        "http://git.test/first.git": {"skills/f-a/SKILL.md": "f-a"},
+        "http://git.test/second.git": {"skills/s-a/SKILL.md": "s-a"},
+        "http://git.test/third.git": {"skills/t-a/SKILL.md": "t-a"},
+    }
+    return platform
+
+
+def skill_set_rows(platform, environment_id):
+    from sqlalchemy import select
+
+    from applab.database import session_scope
+    from applab.models import EnvironmentSkillSet
+
+    with session_scope(platform.services.sessions) as db:
+        rows = db.scalars(
+            select(EnvironmentSkillSet).where(EnvironmentSkillSet.environment_id == environment_id)
+        ).all()
+        return sorted((row.set_name, row.set_version) for row in rows)
+
+
+def test_作成で環境に入れたセットの行をpendingで足し_用意のあとに版を書く(sets_platform):
+    platform = sets_platform
+    owner = platform.add_user("taro")
+    platform.spawner.deferred = True
+    created = platform.services.environments.create_environment(owner, "with-sets", [" second", "first", "first"])
+    assert created["set_names"] == ["first", "second"]
+    assert skill_set_rows(platform, created["id"]) == [("first", "pending"), ("second", "pending")]
+    platform.spawner.run_all()
+    from conftest import COMMIT_A
+
+    assert skill_set_rows(platform, created["id"]) == [("first", COMMIT_A), ("second", COMMIT_A)]
+
+
+def test_作成で選んだセットの名前の一覧を設定ファイルの順で用意の実行に渡す(sets_platform, monkeypatch):
+    platform = sets_platform
+    owner = platform.add_user("taro")
+    received = []
+    monkeypatch.setattr(
+        platform.services.provisioner,
+        "run_provisioning",
+        lambda environment_id, first, obsolete_volumes=(), **options: received.append(list(options["set_names"])),
+    )
+    platform.services.environments.create_environment(owner, "with-sets", ["third", "first"])
+    platform.services.environments.create_environment(owner, "no-sets")
+    platform.spawner.run_all()
+    assert received == [["first", "third"], []]
+
+
+def test_セットの選び方の検査はリポジトリのURLの検査のあと(sets_platform):
+    platform = sets_platform
+    owner = platform.add_user("taro")
+    environments = platform.services.environments
+    error = creation_error(lambda: environments.create_environment(owner, "new-env", ["nope"], repository_url="-x"))
+    assert error.field == "repository_url"
+    error = creation_error(lambda: environments.create_environment(owner, "new-env", ["nope"]))
+    assert (error.message, error.field) == ("そのセットはありません: nope", "set_names")
+    error = creation_error(lambda: environments.create_environment(owner, "new-env", ["third", "second"]))
+    assert (error.message, error.field) == ("second と third は同時に選べません（グループ: G）", "set_names")
+    error = creation_error(lambda: environments.create_environment(owner, "new-env", "first"))
+    assert (error.message, error.field) == ("セットの指定が正しくありません", "set_names")
+    assert environments.list_environments(owner) == []
+
+
+def test_セットの選び方の誤りは重複と上限より先に断る(make_platform):
+    platform = make_platform(max_environments_per_user=1)
+    owner = platform.add_user("taro")
+    platform.create_environment(owner, "dev-env")
+    error = creation_error(lambda: platform.services.environments.create_environment(owner, "dev-env", ["nope"]))
+    assert error.field == "set_names"
+
+
+def test_一覧と詳細のセットの名前は設定ファイルの順で_消えたセットは後ろに名前の順(sets_platform):
+    platform = sets_platform
+    owner = platform.add_user("taro")
+    environment_id = platform.create_environment(owner, "with-sets", ["second", "first"])
+    from applab.database import session_scope
+    from applab.models import EnvironmentSkillSet
+
+    with session_scope(platform.services.sessions) as db:
+        db.add(EnvironmentSkillSet(environment_id=environment_id, set_name="z-gone", set_version="pending"))
+        db.add(EnvironmentSkillSet(environment_id=environment_id, set_name="a-gone", set_version="pending"))
+    environments = platform.services.environments
+    expected = ["first", "second", "a-gone", "z-gone"]
+    assert environments.list_environments(owner)[0]["set_names"] == expected
+    detail = environments.get_detail(owner, environment_id)
+    assert detail["set_names"] == expected
+    assert "has_set_update" not in detail
+
+
+def test_セットを選ばない環境のセットの名前は空の一覧で新しい版の印は偽(platform, owner, running):
+    listed = platform.services.environments.list_environments(owner)[0]
+    assert (listed["set_names"], listed["has_set_update"]) == ([], False)
+
+
+def test_一覧の新しい版の印は入れたセットのどれかが新しければ真(sets_platform):
+    from conftest import COMMIT_B
+
+    platform = sets_platform
+    owner = platform.add_user("taro")
+    platform.create_environment(owner, "with-sets", ["first", "second"])
+    platform.git.latest_by_url = {"http://git.test/second.git": COMMIT_B}
+    assert platform.services.environments.list_environments(owner)[0]["has_set_update"] is True
+
+
+def test_削除で環境に入れたセットの行も消える(sets_platform):
+    platform = sets_platform
+    owner = platform.add_user("taro")
+    environment_id = platform.create_environment(owner, "with-sets", ["first", "second"])
+    assert len(skill_set_rows(platform, environment_id)) == 2
+    platform.services.environments.delete_environment(owner, environment_id, "with-sets")
+    platform.spawner.run_all()
+    assert platform.row(environment_id) is None
+    assert skill_set_rows(platform, environment_id) == []
+
+
+def test_詳細の警告は3種類だけ(platform, owner, running):
+    platform.set_row(running, warning_nas=False, warning_docker=False, warning_project=False)
+    assert platform.services.environments.get_detail(owner, running)["warnings"] == []

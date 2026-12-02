@@ -19,7 +19,7 @@ def jiro(platform):
 def create(client, name="dev-env", set_name=None):
     payload = {"name": name}
     if set_name is not None:
-        payload["set_name"] = set_name
+        payload["set_names"] = [set_name] if isinstance(set_name, str) else set_name
     return client.post("/api/environments", json=payload)
 
 
@@ -42,9 +42,9 @@ def test_連絡の一覧は設定の連絡を返す(platform, taro):
     assert response.json() == {"announcements": ["12/5 はメンテナンスのため停止します"]}
 
 
-def test_セットの一覧は名前と説明と作れる残りの数を返す(platform, taro):
+def test_セットの一覧は名前と説明とグループと作れる残りの数を返す(platform, taro):
     body = taro.get("/api/skill-sets").json()
-    assert body["skill_sets"] == [{"name": SET_NAME, "description": "基本のセット"}]
+    assert body["skill_sets"] == [{"name": SET_NAME, "description": "基本のセット", "group": ""}]
     assert body["remaining"] == 3
     created_id(taro, "env-1")
     assert taro.get("/api/skill-sets").json()["remaining"] == 2
@@ -65,7 +65,7 @@ def test_作成を受け付けると作成中の環境を返し用意は裏で�
     response = create(taro)
     assert response.status_code == 200
     body = response.json()
-    assert (body["name"], body["state"], body["set_name"]) == ("dev-env", "creating", None)
+    assert (body["name"], body["state"], body["set_names"]) == ("dev-env", "creating", [])
     assert platform.docker.containers == {}
     assert taro.get(f"/api/environments/{body['id']}").json()["state"] == "creating"
     platform.spawner.run_all()
@@ -76,10 +76,10 @@ def test_作成を受け付けると作成中の環境を返し用意は裏で�
 def test_セットを選んで作成するとセットを配置して稼働中になる(platform, taro):
     environment_id = created_id(taro, "with-set", SET_NAME)
     detail = taro.get(f"/api/environments/{environment_id}").json()
-    assert (detail["state"], detail["set_name"], detail["warnings"]) == ("running", SET_NAME, [])
-    assert platform.row(environment_id)["set_version"] == COMMIT_A
+    assert (detail["state"], detail["set_names"], detail["warnings"]) == ("running", [SET_NAME], [])
     home = os.path.join(platform.settings.env_state_dir, str(environment_id), "home")
-    assert os.path.isfile(os.path.join(home, ".claude", "skills", "demo", "SKILL.md"))
+    assert os.path.isfile(os.path.join(home, ".agents", "skills", "demo", "SKILL.md"))
+    assert os.readlink(os.path.join(home, ".claude", "skills", "demo")) == "/home/node/.agents/skills/demo"
     assert os.listdir(os.path.join(platform.settings.workspaces_dir, str(environment_id), "app")) == []
 
 
@@ -107,10 +107,11 @@ def test_ブラウザが希望する言語が無ければ英語にする(platfor
     assert written_language(platform) == "en"
 
 
-def test_セットの名前は空でもよい(platform, taro):
-    response = taro.post("/api/environments", json={"name": "dev-env", "set_name": ""})
-    assert response.status_code == 200
-    assert response.json()["set_name"] is None
+@pytest.mark.parametrize("payload", [{}, {"set_names": None}, {"set_names": []}, {"set_names": ["", "  "]}])
+def test_セットの指定は無くても空でもよい(platform, taro, payload):
+    response = taro.post("/api/environments", json={"name": "dev-env", **payload})
+    assert response.status_code == 200, response.text
+    assert response.json()["set_names"] == []
     assert platform.git.clone_calls == []
 
 
@@ -139,10 +140,77 @@ def test_名前の無い作成は400(platform, taro):
 
 
 def test_設定ファイルに無いセットの名前は400(platform, taro):
-    response = create(taro, "dev-env", "no-such-set")
-    assert response.status_code == 400
-    assert response.json()["field"] == "set_name"
+    response = create(taro, "dev-env", [SET_NAME, "no-such-set", "other"])
+    assert_error(response, 400, "そのセットはありません: no-such-set", "set_names")
     assert taro.get("/api/environments").json() == []
+
+
+@pytest.mark.parametrize("value", ["base-set", {"name": "base-set"}, 1, [SET_NAME, 1], [None]])
+def test_セットの指定が配列でないか文字列でない要素があれば400(platform, taro, value):
+    response = taro.post("/api/environments", json={"name": "dev-env", "set_names": value})
+    assert_error(response, 400, "セットの指定が正しくありません", "set_names")
+    assert taro.get("/api/environments").json() == []
+
+
+@pytest.fixture
+def grouped(make_platform):
+    platform = make_platform(
+        skill_sets=[
+            {"name": "isdd", "url": "http://git.test/isdd.git", "group": "AI開発フロー"},
+            {"name": "ai-dlc", "url": "http://git.test/ai-dlc.git", "group": "AI開発フロー"},
+            {"name": "x1", "url": "http://git.test/x1.git", "group": "X"},
+            {"name": "x2", "url": "http://git.test/x2.git", "group": "X"},
+            {"name": "free", "url": "http://git.test/free.git", "description": "自由"},
+        ]
+    )
+    return platform
+
+
+def test_同じグループのセットを選ぶと400と1行の文言(grouped):
+    client = grouped.api_user("taro")
+    response = create(client, "dev-env", ["ai-dlc", "isdd"])
+    assert_error(response, 400, "isdd と ai-dlc は同時に選べません（グループ: AI開発フロー）", "set_names")
+    assert client.get("/api/environments").json() == []
+
+
+def test_反したグループが2つなら2行の文言(grouped):
+    client = grouped.api_user("taro")
+    response = create(client, "dev-env", ["x2", "x1", "ai-dlc", "isdd", "free"])
+    assert_error(
+        response,
+        400,
+        "isdd と ai-dlc は同時に選べません（グループ: AI開発フロー）\nx1 と x2 は同時に選べません（グループ: X）",
+        "set_names",
+    )
+
+
+def test_セットの一覧はグループを設定ファイルの順で返す(grouped):
+    client = grouped.api_user("taro")
+    body = client.get("/api/skill-sets").json()
+    assert [(item["name"], item["description"], item["group"]) for item in body["skill_sets"]] == [
+        ("isdd", "", "AI開発フロー"),
+        ("ai-dlc", "", "AI開発フロー"),
+        ("x1", "", "X"),
+        ("x2", "", "X"),
+        ("free", "自由", ""),
+    ]
+
+
+def test_作成の誤りは名前とURLとセットの指定の順に確かめる(grouped):
+    client = grouped.api_user("taro")
+    response = client.post("/api/environments", json={"name": "x", "set_names": ["nope"], "repository_url": "-x"})
+    assert response.json()["field"] == "name"
+    response = client.post("/api/environments", json={"name": "dev-env", "set_names": ["nope"], "repository_url": "-x"})
+    assert response.json()["field"] == "repository_url"
+    response = client.post("/api/environments", json={"name": "dev-env", "set_names": ["nope"]})
+    assert response.json()["field"] == "set_names"
+
+
+def test_作成した環境のセットの名前は重なりを除いて表示の順(grouped):
+    client = grouped.api_user("taro")
+    response = create(client, "dev-env", ["free", "isdd", "free"])
+    assert response.status_code == 200, response.text
+    assert response.json()["set_names"] == ["isdd", "free"]
 
 
 def test_同じ持ち主の中の名前の重複は400(platform, taro):
@@ -234,10 +302,10 @@ def test_一覧は名前とセットと新しい版と状態とエラーの理�
     taro.post(f"/api/environments/{plain}/apps", json={"name": "app-1", "port": 3000})
     taro.post(f"/api/environments/{plain}/apps", json={"name": "app-2", "port": 3001})
     first, second = taro.get("/api/environments").json()
-    assert (first["id"], first["name"], first["set_name"], first["state"]) == (plain, "plain-env", None, "running")
+    assert (first["id"], first["name"], first["set_names"], first["state"]) == (plain, "plain-env", [], "running")
     assert (first["has_set_update"], first["error_message"], first["app_count"]) == (False, None, 2)
     assert first["screen_url"].rstrip("/") == "http://applab.test:21000"
-    assert (second["id"], second["name"], second["set_name"], second["app_count"]) == (with_set, "set-env", SET_NAME, 0)
+    assert (second["id"], second["name"], second["set_names"], second["app_count"]) == (with_set, "set-env", [SET_NAME], 0)
     assert second["has_set_update"] is False
 
 
@@ -247,7 +315,7 @@ def test_一覧にエラーの理由が出る(platform, taro):
     platform.docker.failures["start_container"] = DockerError("起動できません")
     created_id(taro, "plain-env")
     first, second = taro.get("/api/environments").json()
-    assert (first["state"], first["error_message"]) == ("error", "セットを取得できませんでした")
+    assert (first["state"], first["error_message"]) == ("error", f"セットを取得できませんでした: {SET_NAME}")
     assert (second["state"], second["error_message"]) == ("error", "環境を起動できませんでした")
 
 
@@ -318,15 +386,11 @@ def test_詳細に秘密の値を出さない(platform, taro):
 
 
 def test_詳細の警告は要件の文言で出る(platform, taro):
-    from conftest import ClaudecodeuiError
-
-    platform.ui.errors["start_conversation"] = ClaudecodeuiError("時間切れ")
     platform.docker.docker_status = "failed"
     environment_id = created_id(taro, "set-env", SET_NAME)
     detail = taro.get(f"/api/environments/{environment_id}").json()
     assert detail["state"] == "running"
-    assert set(detail["warnings"]) == {"最初の会話を開始できませんでした", "Docker を起動できませんでした"}
-    assert len(detail["warnings"]) == 2
+    assert detail["warnings"] == ["Docker を起動できませんでした"]
     platform.nas.reachable = False
     token = platform.row(environment_id)["internal_token"]
     platform.client().post(
@@ -336,11 +400,7 @@ def test_詳細の警告は要件の文言で出る(platform, taro):
     )
     detail = taro.get(f"/api/environments/{environment_id}").json()
     assert detail["state"] == "running"
-    assert set(detail["warnings"]) == {
-        "最初の会話を開始できませんでした",
-        "NAS に接続できませんでした",
-        "Docker を起動できませんでした",
-    }
+    assert detail["warnings"] == ["NAS に接続できませんでした", "Docker を起動できませんでした"]
 
 
 def test_持ち主でない環境の詳細は403(platform, taro, jiro):

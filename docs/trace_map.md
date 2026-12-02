@@ -12,7 +12,7 @@
 | `DS-MD-ERRORS` | `src/applab/errors.py` | 業務上のエラー |
 | `DS-MD-USER-SERVICE` | `src/applab/services/users.py` | 利用者の処理 |
 | `DS-MD-CONNECTION-SETTINGS-SERVICE` | `src/applab/services/connection_settings.py` | 接続設定の処理と、接続設定の Git の値の読み取り |
-| `DS-MD-ENVIRONMENT-SERVICE` | `src/applab/services/environments.py` | 環境の状態と操作 |
+| `DS-MD-ENVIRONMENT-SERVICE` | `src/applab/services/environments.py` | 環境の状態と操作（環境に入れたセットの行の作成と削除、一覧のセットの名前と新しい版の印を含む） |
 | `DS-MD-ENVIRONMENT-PROVISIONER` | `src/applab/services/provisioner.py` | 環境の資源の用意と片付け、作業フォルダの用意と clone、プロジェクトの登録、最初の会話の識別子の記録 |
 | `DS-MD-SKILL-SET-SERVICE` | `src/applab/services/skill_sets.py` | セットの処理（選び方の検査、取得、形と名前の重複の検査、スキルの置き方、新しい版の確認、名前の並べ方） |
 | `DS-MD-SETTINGS-COMMAND-SERVICE` | `src/applab/services/settings_command.py` | 環境の中のコマンドからの依頼の処理 |
@@ -85,7 +85,7 @@
 | `DS-SC-APP-VIEWERS-TABLE` | `src/applab/models.py::AppViewer` | データクラス |
 | `DS-SC-SHARE-PERMISSIONS-TABLE` | `src/applab/models.py::SharePermission` | データクラス |
 | `DS-SC-NAS-MOUNTS-TABLE-WITH-PRODUCTION` | `src/applab/models.py::NasMount` | データクラス |
-| `DS-FN-CREATE-ENVIRONMENT-WITH-REPOSITORY` | `src/applab/services/environments.py::EnvironmentService.create_environment` | 関数 |
+| `DS-FN-CREATE-ENVIRONMENT-WITH-SKILL-SETS` | `src/applab/services/environments.py::EnvironmentService.create_environment` | 関数 |
 | `DS-FN-STOP-ENVIRONMENT-WITH-REPLY-WAIT` | `src/applab/services/environments.py::EnvironmentService.stop_environment` | 関数 |
 | `DS-FN-RESUME-ENVIRONMENT` | `src/applab/services/environments.py::EnvironmentService.resume_environment` | 関数 |
 | `DS-FN-RECREATE-ENVIRONMENT` | `src/applab/services/environments.py::EnvironmentService.recreate_environment` | 関数 |
@@ -161,15 +161,15 @@
 | `DS-IF-USER-API-WITH-OWNER-TRANSFER` | `src/applab/api/users.py::reset_password` | API の入口 |
 | `DS-IF-CONNECTION-SETTINGS-API-WITH-ADDRESS-GUARD` | `src/applab/api/connection_settings.py::get_connection_settings` | API の入口 |
 | `DS-IF-CONNECTION-SETTINGS-API-WITH-ADDRESS-GUARD` | `src/applab/api/connection_settings.py::save_connection_settings` | API の入口 |
-| `DS-IF-ENVIRONMENT-API-WITH-REPOSITORY` | `src/applab/api/environments.py::list_announcements` | API の入口 |
-| `DS-IF-ENVIRONMENT-API-WITH-REPOSITORY` | `src/applab/api/environments.py::list_skill_sets` | API の入口 |
-| `DS-IF-ENVIRONMENT-API-WITH-REPOSITORY` | `src/applab/api/environments.py::list_environments` | API の入口 |
-| `DS-IF-ENVIRONMENT-API-WITH-REPOSITORY` | `src/applab/api/environments.py::create_environment` | API の入口 |
-| `DS-IF-ENVIRONMENT-API-WITH-REPOSITORY` | `src/applab/api/environments.py::get_environment` | API の入口 |
-| `DS-IF-ENVIRONMENT-API-WITH-REPOSITORY` | `src/applab/api/environments.py::stop_environment` | API の入口 |
-| `DS-IF-ENVIRONMENT-API-WITH-REPOSITORY` | `src/applab/api/environments.py::resume_environment` | API の入口 |
-| `DS-IF-ENVIRONMENT-API-WITH-REPOSITORY` | `src/applab/api/environments.py::get_unsaved_changes` | API の入口 |
-| `DS-IF-ENVIRONMENT-API-WITH-REPOSITORY` | `src/applab/api/environments.py::delete_environment` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-SKILL-SETS` | `src/applab/api/environments.py::list_announcements` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-SKILL-SETS` | `src/applab/api/environments.py::list_skill_sets` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-SKILL-SETS` | `src/applab/api/environments.py::list_environments` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-SKILL-SETS` | `src/applab/api/environments.py::create_environment` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-SKILL-SETS` | `src/applab/api/environments.py::get_environment` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-SKILL-SETS` | `src/applab/api/environments.py::stop_environment` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-SKILL-SETS` | `src/applab/api/environments.py::resume_environment` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-SKILL-SETS` | `src/applab/api/environments.py::get_unsaved_changes` | API の入口 |
+| `DS-IF-ENVIRONMENT-API-WITH-SKILL-SETS` | `src/applab/api/environments.py::delete_environment` | API の入口 |
 | `DS-IF-PUBLISHED-APP-API-WITH-PRODUCTION` | `src/applab/api/published_apps.py::register_app` | API の入口 |
 | `DS-IF-PUBLISHED-APP-API-WITH-PRODUCTION` | `src/applab/api/published_apps.py::unpublish_app` | API の入口 |
 | `DS-IF-PUBLISHED-APP-API-WITH-PRODUCTION` | `src/applab/api/published_apps.py::set_visibility` | API の入口 |
@@ -181,37 +181,37 @@
 | `DS-IF-GATE-API-WITH-FIRST-CONVERSATION` | `src/applab/api/gate.py::gate_app` | API の入口 |
 | `DS-IF-GATE-API-WITH-FIRST-CONVERSATION` | `src/applab/api/gate.py::gate_environment` | API の入口 |
 | `DS-IF-GATE-API-WITH-FIRST-CONVERSATION` | `src/applab/api/gate.py::gate_environment_enter` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::command_caller` | API の共通の部品（合言葉の確認） |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::get_self` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::list_skill_sets` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::list_environments` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::create_environment` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::get_environment` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::stop_environment` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::resume_environment` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::get_unsaved_changes` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::delete_environment` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::list_apps` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::register_app` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::unpublish_app` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::set_visibility` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::add_viewer` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::remove_viewer` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::get_share` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::set_share_permission` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::remove_share_permission` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::list_nas_mounts` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::add_nas_mount` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::remove_nas_mount` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::get_connection_settings` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::change_ai_settings` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::change_git_settings` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::change_password` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::list_users` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::register_user` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::disable_user` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::enable_user` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::reset_password` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::command_caller` | API の共通の部品（合言葉の確認） |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::get_self` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::list_skill_sets` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::list_environments` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::create_environment` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::get_environment` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::stop_environment` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::resume_environment` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::get_unsaved_changes` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::delete_environment` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::list_apps` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::register_app` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::unpublish_app` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::set_visibility` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::add_viewer` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::remove_viewer` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::get_share` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::set_share_permission` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::remove_share_permission` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::list_nas_mounts` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::add_nas_mount` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::remove_nas_mount` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::get_connection_settings` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::change_ai_settings` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::change_git_settings` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::change_password` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::list_users` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::register_user` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::disable_user` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::enable_user` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::reset_password` | API の入口 |
 | `DS-IF-ADMIN-CLI-WITH-TEST-MAIL` | `src/applab/cli.py::run` | 管理用のコマンド |
 | `DS-IF-SETTINGS-COMMAND-WITH-OPTIONAL-GIT-TOKEN` | `environment/tools/applab.py::main` | 環境の中のコマンド |
 | `DS-IF-SETTINGS-COMMAND-WITH-OPTIONAL-GIT-TOKEN` | `environment/tools/applab.py::call_platform` | 環境の中のコマンド専用の API の呼び出し |
@@ -330,21 +330,21 @@
 | `DS-FN-TRANSFER-ENVIRONMENT-OWNER-WITH-GIT-CHECK` | `src/applab/services/owner_transfer.py::OwnerTransferService.transfer_by_names` | 関数（環境の中のコマンドから） |
 | `DS-FN-REMOVE-APPLAB-VARIABLES-FROM-APP-FOLDER-DOTENV` | `src/applab/services/owner_transfer.py::OwnerTransferService.remove_applab_variables_from_dotenv` | 関数 |
 | `DS-FN-RESOLVE-TARGET-PRODUCTION` | `src/applab/services/settings_command.py::SettingsCommandService.resolve_target_production` | 関数 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::create_production` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::get_production` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::delete_production` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::release_production` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::rollback_production` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::restart_production` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::stop_production` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::resume_production` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::list_production_dotenv` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::set_production_dotenv` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::delete_production_dotenv` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::set_production_limits` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::set_production_startup_wait` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::list_relay_records` | API の入口 |
-| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-REPOSITORY` | `src/applab/api/internal.py::transfer_owner` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::create_production` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::get_production` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::delete_production` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::release_production` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::rollback_production` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::restart_production` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::stop_production` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::resume_production` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::list_production_dotenv` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::set_production_dotenv` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::delete_production_dotenv` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::set_production_limits` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::set_production_startup_wait` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::list_relay_records` | API の入口 |
+| `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::transfer_owner` | API の入口 |
 | `DS-MD-PRODUCTION-API` | `src/applab/api/production.py` | 本番環境 API |
 | `DS-MD-NAS-MOUNT-API` | `src/applab/api/nas_mounts.py` | NAS のマウント API |
 | `DS-IF-PUBLISHED-APP-API-WITH-PRODUCTION` | `src/applab/api/published_apps.py::register_production_app` | API の入口 |
