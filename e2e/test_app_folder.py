@@ -125,7 +125,7 @@ def _create_repository_with_file() -> str:
 def _create_by_screen(page: Any, name: str, url: str) -> None:
     page.goto(f"{BASE}/environments/new")
     page.get_by_test_id("create-name").fill(name)
-    page.get_by_test_id("create-set-none").check()
+    page.get_by_test_id("create-set-s1").wait_for()  # セットはどれにもチェックを入れない
     page.get_by_test_id("create-repository").fill(url)
     page.get_by_test_id("create-submit").click()
 

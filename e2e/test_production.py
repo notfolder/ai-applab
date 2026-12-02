@@ -85,7 +85,7 @@ def test_production_creation(make_user: Callable[..., dict[str, str]], login: Ca
     page.goto(f"{BASE}/environments/new")
     name = unique("z")
     page.get_by_test_id("create-name").fill(name)
-    page.get_by_test_id("create-set-none").check()
+    page.get_by_test_id("create-set-s1").wait_for()  # セットはどれにもチェックを入れない
     page.get_by_test_id("create-submit").click()
     page.wait_for_url(f"{BASE}/environments")
     assert any(e["name"] == name for e in api.get("/api/environments").json())

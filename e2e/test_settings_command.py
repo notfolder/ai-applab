@@ -630,7 +630,7 @@ def _screen_is_japanese(screen: Any) -> bool:
 def _create_by_screen(page: Any, name: str) -> None:
     page.goto(f"{BASE}/environments/new")
     page.get_by_test_id("create-name").fill(name)
-    page.get_by_test_id("create-set-none").check()
+    page.get_by_test_id("create-set-s1").wait_for()  # セットはどれにもチェックを入れない
     page.get_by_test_id("create-submit").click()
     page.get_by_test_id(f"env-row-{name}").wait_for()
 
