@@ -20,7 +20,7 @@
 | `DS-MD-PUBLISHED-APP-SERVICE` | `src/applab/services/published_apps.py` | 公開アプリの処理 |
 | `DS-MD-SHARE-SERVICE` | `src/applab/services/shares.py` | SMB サーバーの操作 |
 | `DS-MD-NAS-MOUNT-SERVICE` | `src/applab/services/nas_mounts.py` | NAS のマウントの処理 |
-| `DS-MD-GATE-SERVICE` | `src/applab/services/gate.py` | 関門の判定と、環境の画面に入るページの移り先の決定 |
+| `DS-MD-GATE-SERVICE` | `src/applab/services/gate.py` | 関門の判定と、環境の画面に入るページの用意 |
 | `DS-MD-API-DEPENDENCIES` | `src/applab/api/dependencies.py` | API の共通の部品（ログインの確認、管理者の確認、送り元の確認、エラーの応答への変換） |
 | `DS-MD-AUTH-API` | `src/applab/api/auth.py` | 認証 API |
 | `DS-MD-USER-API` | `src/applab/api/users.py` | 利用者の管理 API |
@@ -29,7 +29,7 @@
 | `DS-MD-PUBLISHED-APP-API` | `src/applab/api/published_apps.py` | 公開アプリ API |
 | `DS-MD-SHARE-PERMISSION-API` | `src/applab/api/share_permissions.py` | 共有の権限 API |
 | `DS-MD-SIGNING-KEY-API` | `src/applab/api/signing_keys.py` | 署名を確かめる公開鍵の配布 API |
-| `DS-MD-GATE-API` | `src/applab/api/gate.py` | 関門の判定 API（入るためのページの移り先を含む） |
+| `DS-MD-GATE-API` | `src/applab/api/gate.py` | 関門の判定 API（入るためのページはいつも `/` へ移る） |
 | `DS-MD-COMMAND-INTERNAL-API` | `src/applab/api/internal.py` | 環境の中のコマンド専用の API |
 | `DS-MD-ADMIN-CLI` | `src/applab/cli.py` | 管理用のコマンド |
 | `DS-MD-APPLAB-TOOL` | `environment/tools/applab.py` | 環境の中の `applab` コマンドの入口。引数の読み取り、基盤への依頼、結果の出力。標準ライブラリだけで書く |
@@ -177,9 +177,9 @@
 | `DS-IF-SHARE-PERMISSION-API` | `src/applab/api/share_permissions.py::set_share_permission` | API の入口 |
 | `DS-IF-SHARE-PERMISSION-API` | `src/applab/api/share_permissions.py::remove_share_permission` | API の入口 |
 | `DS-IF-SIGNING-KEY-API` | `src/applab/api/signing_keys.py::get_signing_keys` | API の入口 |
-| `DS-IF-GATE-API-WITH-FIRST-CONVERSATION` | `src/applab/api/gate.py::gate_app` | API の入口 |
-| `DS-IF-GATE-API-WITH-FIRST-CONVERSATION` | `src/applab/api/gate.py::gate_environment` | API の入口 |
-| `DS-IF-GATE-API-WITH-FIRST-CONVERSATION` | `src/applab/api/gate.py::gate_environment_enter` | API の入口 |
+| `DS-IF-GATE-API-WITH-TOP-PAGE-ENTRY` | `src/applab/api/gate.py::gate_app` | API の入口 |
+| `DS-IF-GATE-API-WITH-TOP-PAGE-ENTRY` | `src/applab/api/gate.py::gate_environment` | API の入口 |
+| `DS-IF-GATE-API-WITH-TOP-PAGE-ENTRY` | `src/applab/api/gate.py::gate_environment_enter` | API の入口 |
 | `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::command_caller` | API の共通の部品（合言葉の確認） |
 | `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::get_self` | API の入口 |
 | `DS-IF-SETTINGS-COMMAND-INTERNAL-API-WITH-SKILL-SETS` | `src/applab/api/internal.py::list_skill_sets` | API の入口 |
@@ -417,7 +417,7 @@
 | `DS-FN-READ-GIT-CONNECTION` | `src/applab/services/connection_settings.py::read_git_connection` | 関数 |
 | `DS-FN-VALIDATE-GIT-CONNECTION` | `src/applab/services/connection_settings.py::ConnectionSettingsService.validate_git_connection` | 関数 |
 | `DS-FN-READ-OPTIONAL-DOTENV-SECRET` | `environment/tools/applab_secrets.py::read_optional_dotenv_secret` | 関数 |
-| `DS-FN-PREPARE-ENVIRONMENT-ENTER-PAGE` | `src/applab/services/gate.py::GateService.prepare_enter_page` | 関数 |
+| `DS-FN-PREPARE-ENVIRONMENT-ENTER-PAGE-TO-TOP` | `src/applab/services/gate.py::GateService.prepare_enter_page` | 関数 |
 | `DS-IF-CCUI-CONVERSATION-PAGE-PATH` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.conversation_page_path` | 連携ライブラリの関数（会話の画面の場所。通信しない） |
 | `DS-TS-GIT-SETTINGS-WITHOUT-TOKEN-E2E` | `e2e/test_settings_command.py::test_git_settings_without_token` | E2E テスト |
 | `DS-TS-OPEN-FIRST-CONVERSATION-E2E` | `e2e/test_environments.py::test_open_first_conversation` | E2E テスト |

@@ -262,36 +262,27 @@ def test_入るページはclaudecodeuiのトークンをブラウザーの保�
 
 
 def location_of(text):
-    """入るためのページの移り先（location.replace に渡した JSON の文字列）を取り出す。"""
-    match = re.search(r"location\.replace\((\"(?:[^\"\\\\]|\\\\.)*\")\)", text)
+    """入るためのページの移り先（location.replace に渡した文字列）を取り出す。"""
+    match = re.search(r"location\.replace\(\s*['\"]([^'\"]*)['\"]\s*\)", text)
     assert match, text
-    return json.loads(match.group(1))
+    return match.group(1)
 
 
-def test_入るページの移り先は1回目は最初の会話の画面で2回目からは先頭(platform, taro, env):
-    platform.set_row(env["id"], first_conversation_id="f9cf775a-9427-4275-99e4-2bcb073ebe72")
-    first = gate(taro, "/gate/env-enter", env["screen_port"])
-    assert first.status_code == 200
-    assert location_of(first.text) == "/session/f9cf775a-9427-4275-99e4-2bcb073ebe72"
-    second = gate(taro, "/gate/env-enter", env["screen_port"])
-    assert location_of(second.text) == "/"
-    assert platform.row(env["id"])["first_conversation_opened"] is True
+def test_入るページの移り先はいつも先頭(platform, taro, env):
+    for _attempt in range(3):
+        response = gate(taro, "/gate/env-enter", env["screen_port"])
+        assert response.status_code == 200
+        assert location_of(response.text) == "/"
+        assert response.headers["cache-control"] == "no-store"
 
 
-def test_最初の会話の識別子の無い環境の入るページの移り先は先頭(platform, taro, env):
-    response = gate(taro, "/gate/env-enter", env["screen_port"])
-    assert location_of(response.text) == "/"
-    assert platform.row(env["id"])["first_conversation_opened"] is False
-
-
-def test_claudecodeuiにログインできなければ502で最初の会話を開いたと記録しない(platform, taro, env):
-    platform.set_row(env["id"], first_conversation_id="conv-1")
+def test_claudecodeuiにログインできなければ502(platform, taro, env):
     platform.ui.errors["login"] = ClaudecodeuiError("claudecodeui に接続できません")
     response = gate(taro, "/gate/env-enter", env["screen_port"])
     assert response.status_code == 502
-    assert platform.row(env["id"])["first_conversation_opened"] is False
+    assert response.text == "環境の画面を開けませんでした"
     platform.ui.errors.pop("login")
-    assert location_of(gate(taro, "/gate/env-enter", env["screen_port"]).text) == "/session/conv-1"
+    assert location_of(gate(taro, "/gate/env-enter", env["screen_port"]).text) == "/"
 
 
 def test_入るページは記録してあるパスワードでその環境のclaudecodeuiにログインする(platform, taro, env):
