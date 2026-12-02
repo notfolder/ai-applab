@@ -68,6 +68,28 @@ def test_ログインは画面のトークンを返す():
     assert recorder.json() == {"username": "taro", "password": "ui-password"}
 
 
+@pytest.mark.parametrize("method", ["register_user", "login"])
+def test_利用者の登録とログインの制限時間は60秒(method):
+    recorder = Recorder(body={"token": "screen-token"})
+    getattr(client_with(recorder), method)("taro", "ui-password")
+    assert recorder.last.extensions["timeout"] == {"connect": 60.0, "read": 60.0, "write": 60.0, "pool": 60.0}
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda client: client.get_auth_status(),
+        lambda client: client.complete_onboarding("screen-token"),
+        lambda client: client.get_user_preferences("screen-token"),
+        lambda client: client.update_user_preferences("screen-token", {"userLanguage": "ja"}),
+    ],
+)
+def test_ほかの操作の制限時間は10秒(call):
+    recorder = Recorder(body={"success": True, "preferences": {}})
+    call(client_with(recorder))
+    assert recorder.last.extensions["timeout"] == {"connect": 10.0, "read": 10.0, "write": 10.0, "pool": 10.0}
+
+
 @pytest.mark.parametrize("body", [{}, {"token": ""}, {"token": None}, {"token": 123}])
 @pytest.mark.parametrize("method", ["register_user", "login"])
 def test_応答に画面のトークンが無ければ失敗にする(method, body):

@@ -35,6 +35,9 @@ logger = logging.getLogger("applab.provisioner")
 
 START_FAILED = "環境を起動できませんでした"
 UI_WAIT_SECONDS = 120
+# claudecodeui への利用者の登録を試す回数と、やり直す前に待つ秒数（待つ関数はテストで差し替える）
+UI_REGISTER_ATTEMPTS = 2
+UI_REGISTER_RETRY_SECONDS = 5
 STOP_WAIT_SECONDS = 20
 DOCKER_STATUS_FILE = "/run/applab/docker-status"
 UNSAVED_CHECK_COMMAND = "applab-check-unsaved"
@@ -276,14 +279,7 @@ class EnvironmentProvisioner:
                 self.clone_repository(environment_id, environment_name, repository_url, connection_values)
             password = secrets.token_urlsafe(24)
             self._update(environment_id, ui_password=password)
-            try:
-                if status.get("needsSetup", True):
-                    token = client.register_user(owner_username, password)
-                else:
-                    token = client.login(owner_username, password)
-                client.complete_onboarding(token)
-            except ClaudecodeuiError as error:
-                raise _failure(START_FAILED, "claudecodeui への利用者の登録") from error
+            token = self._register_ui_user(environment_id, client, status, owner_username, password)
             self.write_ui_language(environment_id, client, token, ui_language)
             warnings["warning_project"] = not self.register_project(environment_id, environment_name, client, token)
 
@@ -590,6 +586,40 @@ class EnvironmentProvisioner:
             extra_hosts={"host.docker.internal": "host-gateway"},
             hostname=f"env-{environment_id}",
         )
+
+    def _register_ui_user(
+        self, environment_id: int, client: ClaudecodeuiClient, status: dict[str, Any], username: str, password: str
+    ) -> str:
+        """claudecodeui に環境の持ち主を登録し（登録が要らなければログインし）、初回の案内を完了にする。
+
+        登録かログインか初回の案内の完了が失敗したら、UI_REGISTER_RETRY_SECONDS 秒待って、認証の状態の取得から
+        1 回だけやり直す（1 回目の登録が claudecodeui の中では済んでいて応答だけが届かなかったときは、2 回目は
+        登録が要らないと返るのでログインになる）。2 回目も失敗したら、環境を起動できなかったことにする。
+
+        Returns:
+            画面のトークン。
+        """
+        for attempt in range(1, UI_REGISTER_ATTEMPTS + 1):
+            try:
+                if attempt > 1:
+                    status = client.get_auth_status()
+                if status.get("needsSetup", True):
+                    token = client.register_user(username, password)
+                else:
+                    token = client.login(username, password)
+                client.complete_onboarding(token)
+                return token
+            except ClaudecodeuiError as error:
+                if attempt == UI_REGISTER_ATTEMPTS:
+                    raise _failure(START_FAILED, "claudecodeui への利用者の登録") from error
+                logger.info(
+                    "環境 %d の claudecodeui への利用者の登録に失敗したので、%d 秒待ってやり直します: %s",
+                    environment_id,
+                    UI_REGISTER_RETRY_SECONDS,
+                    type(error.__cause__ or error).__name__,
+                )
+                self._sleep(UI_REGISTER_RETRY_SECONDS)
+        raise AssertionError("ここには来ない")
 
     def _wait_for_ui(self, client: ClaudecodeuiClient) -> dict[str, Any]:
         """claudecodeui の起動を待つ（最長 120 秒）。"""

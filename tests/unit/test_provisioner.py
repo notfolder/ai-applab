@@ -465,6 +465,71 @@ def test_claudecodeuiに利用者を登録できなければエラーにする(p
     assert (row["state"], row["error_message"]) == ("error", START_FAILED)
 
 
+def test_claudecodeuiの利用者の登録が2回とも失敗したら5秒待ったあとにエラーにする(platform, owner):
+    platform.ui.errors["register_user"] = ClaudecodeuiError("claudecodeui に接続できません（ReadTimeout）")
+    environment_id = platform.create_environment(owner)
+    row = platform.row(environment_id)
+    assert (row["state"], row["error_message"]) == ("error", START_FAILED)
+    assert platform.ui.names().count("register_user") == 2
+    assert 5 in platform.clock.sleeps
+
+
+def test_claudecodeuiの利用者の登録の応答が届かず登録が済んでいればやり直しでログインして続ける(platform, owner):
+    ui = platform.ui
+    original = ui.register_user
+    replies_lost = [True]
+
+    def register_without_reply(username: str, password: str) -> str:
+        token = original(username, password)
+        if replies_lost.pop() if replies_lost else False:
+            raise ClaudecodeuiError("claudecodeui に接続できません（ReadTimeout）")
+        return token
+
+    ui.register_user = register_without_reply
+    environment_id = platform.create_environment(owner)
+    row = platform.row(environment_id)
+    assert (row["state"], row["error_message"]) == ("running", None)
+    names = ui.names()
+    assert names[:5] == ["get_auth_status", "register_user", "get_auth_status", "login", "complete_onboarding"]
+    assert ("login", "taro", row["ui_password"]) in ui.calls
+    assert 5 in platform.clock.sleeps
+
+
+def test_claudecodeuiの利用者の登録が1回目に失敗してもやり直しの登録が成功すれば続ける(platform, owner):
+    ui = platform.ui
+    original = ui.register_user
+    failures = [ClaudecodeuiError("claudecodeui がエラーを返しました（500）")]
+
+    def register_failing_once(username: str, password: str) -> str:
+        if failures:
+            ui.calls.append(("register_user", username, password))
+            raise failures.pop()
+        return original(username, password)
+
+    ui.register_user = register_failing_once
+    environment_id = platform.create_environment(owner)
+    row = platform.row(environment_id)
+    assert (row["state"], row["error_message"]) == ("running", None)
+    assert ui.names()[:5] == ["get_auth_status", "register_user", "get_auth_status", "register_user", "complete_onboarding"]
+    assert "create_project" in ui.names()
+
+
+def test_claudecodeuiの初回の案内の完了が1回目に失敗してもやり直して続ける(platform, owner):
+    ui = platform.ui
+    original = ui.complete_onboarding
+    failures = [ClaudecodeuiError("claudecodeui に接続できません（ReadTimeout）")]
+
+    def complete_failing_once(token: str) -> None:
+        original(token)
+        if failures:
+            raise failures.pop()
+
+    ui.complete_onboarding = complete_failing_once
+    environment_id = platform.create_environment(owner)
+    assert platform.row(environment_id)["state"] == "running"
+    assert ui.names()[:5] == ["get_auth_status", "register_user", "complete_onboarding", "get_auth_status", "login"]
+
+
 def test_想定していない失敗でも作成中のまま残さない(platform, owner):
     platform.docker.failures["create_container"] = RuntimeError("想定していない失敗")
     environment_id = platform.create_environment(owner)

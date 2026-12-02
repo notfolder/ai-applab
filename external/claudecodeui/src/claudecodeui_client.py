@@ -4,6 +4,10 @@ from typing import Any, Optional
 
 import httpx
 
+# 利用者の登録とログインの 1 回の通信の制限時間（秒）。起動した直後の claudecodeui は、1 人目の利用者の登録で
+# データベースの用意とパスワードのハッシュを行うので、ほかの操作の制限時間（10 秒）を超えることがある
+AUTH_TIMEOUT_SECONDS = 60.0
+
 
 class ClaudecodeuiError(Exception):
     """claudecodeui の API の呼び出しに失敗したことを表す。"""
@@ -58,7 +62,7 @@ class ClaudecodeuiClient:
         return self._request("GET", "/api/auth/status")
 
     def register_user(self, username: str, password: str) -> str:
-        """1 人目の利用者を登録する。
+        """1 人目の利用者を登録する。1 回の通信の制限時間は 60 秒（AUTH_TIMEOUT_SECONDS）。
 
         Args:
             username: ユーザー名（3 文字以上）。
@@ -67,11 +71,13 @@ class ClaudecodeuiClient:
         Returns:
             画面のトークン。
         """
-        body = self._request("POST", "/api/auth/register", json={"username": username, "password": password})
+        body = self._request(
+            "POST", "/api/auth/register", json={"username": username, "password": password}, timeout=AUTH_TIMEOUT_SECONDS
+        )
         return self._token_of(body)
 
     def login(self, username: str, password: str) -> str:
-        """ログインする。
+        """ログインする。1 回の通信の制限時間は 60 秒（AUTH_TIMEOUT_SECONDS）。
 
         Args:
             username: ユーザー名。
@@ -80,7 +86,9 @@ class ClaudecodeuiClient:
         Returns:
             画面のトークン。
         """
-        body = self._request("POST", "/api/auth/login", json={"username": username, "password": password})
+        body = self._request(
+            "POST", "/api/auth/login", json={"username": username, "password": password}, timeout=AUTH_TIMEOUT_SECONDS
+        )
         return self._token_of(body)
 
     @staticmethod
