@@ -94,6 +94,9 @@ def test_production_creation(make_user: Callable[..., dict[str, str]], login: Ca
     wait_production(api, y["id"], "running", 180)
     # 7. 本番環境があるあいだは Git の接続先とメールアドレスを消せない
     page.goto(f"{BASE}/settings")
+    # 画面が登録済みの接続設定を読み終えてから選ぶ（読み終える前に選ぶと、読んだ値で上書きされる）
+    wait_until(lambda: page.get_by_test_id("settings-git-kind").input_value() != "", 15,
+               what="個人設定の画面が登録済みの Git の接続先を読み終える")
     page.get_by_test_id("settings-git-kind").select_option("")
     page.get_by_test_id("settings-save").click()
     wait_until(

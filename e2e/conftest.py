@@ -40,6 +40,8 @@ CLEANUP_WORKERS = 8
 # 後片付けでコンテナの削除を Docker に断られたときに試す回数と、試し直す前に待つ秒数
 CONTAINER_REMOVE_ATTEMPTS = 3
 CONTAINER_REMOVE_RETRY_SECONDS = 5
+# 基盤が消している途中のコンテナが消え終わるのを待つ上限の秒数
+CONTAINER_GONE_TIMEOUT = 120
 # mock モードだけ基準の設定に書く秒数（監視の間隔と送り直しの待ち時間は要件の 10 分の 1。real モードは書かない）
 MOCK_INTERVALS = {
     "monitor_interval_seconds": 6,
@@ -176,6 +178,7 @@ def run_in_parallel(action: Callable[[Any], None], items: list[Any]) -> None:
 
 def remove_container(container: Any) -> None:
     """コンテナを消す。Docker が止める合図の終わりを受け取れなかったと断ったときは、待って消し直す。
+    基盤が消している途中（409）なら、消え終わるのを待つ。
 
     入れ子の Docker を持つコンテナを同時に止めると、Docker が「止めた通知を受け取れなかった」と 500 を返すことがある
     （コンテナはその少しあとに止まる）。CONTAINER_REMOVE_ATTEMPTS 回断られたら、その例外を上げる。
@@ -186,10 +189,30 @@ def remove_container(container: Any) -> None:
             return
         except docker.errors.NotFound:
             return
-        except docker.errors.APIError:
+        except docker.errors.APIError as error:
+            if error.status_code == 409:  # 基盤が消している途中（環境と本番環境の削除）。消え終わるのを待つ
+                wait_until(lambda: _container_gone(container), CONTAINER_GONE_TIMEOUT, 2,
+                           what=f"コンテナ {container.name} が消え終わること")
+                return
             if attempt == CONTAINER_REMOVE_ATTEMPTS:
                 raise
             time.sleep(CONTAINER_REMOVE_RETRY_SECONDS)
+
+
+def _container_gone(container: Any) -> bool:
+    try:
+        client.containers.get(container.id)
+    except docker.errors.NotFound:
+        return True
+    return False
+
+
+def remove_volume(volume: Any) -> None:
+    """保存領域を消す。一覧を取ったあとに基盤が消していれば、何もしない。"""
+    try:
+        volume.remove(force=True)
+    except docker.errors.NotFound:
+        pass
 
 
 def cleanup_stack() -> None:
@@ -217,7 +240,10 @@ def cleanup_stack() -> None:
                 network.disconnect(member, force=True)
             except docker.errors.APIError:
                 pass
-        network.remove()
+        try:
+            network.remove()
+        except docker.errors.NotFound:  # 一覧を取ったあとに基盤が消した（消えていればよい）
+            pass
 
     networks = [
         network
@@ -233,7 +259,7 @@ def cleanup_stack() -> None:
         for volume in client.volumes.list(filters={"name": prefix})
         if volume.name.startswith(prefix) and volume.name != f"{STACK}-prod-state"
     ]
-    run_in_parallel(lambda volume: volume.remove(force=True), volumes)
+    run_in_parallel(remove_volume, volumes)
     after_volumes = time.monotonic()
     print(
         f"\n後片付けの内訳: コンテナ {len(containers)} 個 {after_containers - started:.1f} 秒、"
