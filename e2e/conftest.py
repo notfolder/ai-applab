@@ -37,6 +37,12 @@ PRODUCTION_APP_DIR = os.path.join(os.path.dirname(__file__), "apps", "production
 RELEASE_TIMEOUT = 900
 # 後片付けで同時に消す数（コンテナ、ネットワーク、保存領域のそれぞれ）
 CLEANUP_WORKERS = 8
+# mock モードだけ基準の設定に書く秒数（監視の間隔と送り直しの待ち時間は要件の 10 分の 1。real モードは書かない）
+MOCK_INTERVALS = {
+    "monitor_interval_seconds": 6,
+    "notification_retry_wait_seconds": 6,
+    "startup_wait_unit_seconds": 30,
+}
 # 片付けと NAS の用意に使う使い捨てのコンテナのイメージ（基盤のイメージ。名前で指す）
 HELPER_IMAGE = f"{STACK}-applab"
 # E2E のアプリのリポジトリを置く Git サーバー（app-git）。環境の中からは host.docker.internal で届く
@@ -69,7 +75,7 @@ def base_settings() -> dict[str, Any]:
                 {"name": "no-prompt", "description": "新しい版の確認に使うセット", "url": REAL_SET_URL},
                 *sets,
             ]
-    return {
+    settings: dict[str, Any] = {
         "skill_sets": sets,
         "announcements": [],
         "max_environments_per_user": 3,
@@ -78,6 +84,19 @@ def base_settings() -> dict[str, Any]:
         "max_published_apps_per_environment": 5,
         "default_permission_mode": "auto",
     }
+    if MODE == "mock":
+        settings.update(MOCK_INTERVALS)
+    return settings
+
+
+def monitor_wait_seconds(minutes: float) -> float:
+    """要件の待ち時間（分）を、設定の監視の間隔に合わせた秒数にする（要件の時間 × 監視の間隔 ÷ 60）。"""
+    return minutes * 60 * base_settings().get("monitor_interval_seconds", 60) / 60
+
+
+def startup_wait_seconds(minutes: float) -> float:
+    """要件の起動を待つ時間（分）を、設定の起動を待つ時間の単位に合わせた秒数にする（分 × 単位）。"""
+    return minutes * base_settings().get("startup_wait_unit_seconds", 60)
 
 
 def write_settings(settings: dict[str, Any]) -> None:

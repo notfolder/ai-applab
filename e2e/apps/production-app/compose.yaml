@@ -15,6 +15,9 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: ${DB_PASSWORD:-}
+      # 初回の DB の作成でディスクへの書き込みの確定を待たない（入れ子の Docker では約 50 秒が約 7 秒になり、
+      # mock モードの起動を待つ時間の単位 30 秒の中で正しい版が起動する）
+      POSTGRES_INITDB_ARGS: --no-sync
     command: ["postgres", "-c", "max_connections=${DB_MAX_CONNECTIONS:-20}"]
     volumes:
       - db-data:/var/lib/postgresql/data

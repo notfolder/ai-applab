@@ -368,11 +368,11 @@
 | `DS-IF-PRODUCTION-DETAIL-SCREEN-WITH-DEFAULT-BRANCH` | `frontend/src/views/ProductionDetailView.vue::ProductionDetailView` | 画面 |
 | `DS-TS-PRODUCTION-CREATION-WITH-PUSH-E2E` | `e2e/test_production.py::test_production_creation` | E2E テスト |
 | `DS-TS-RELEASE-FROM-DEFAULT-BRANCH-E2E` | `e2e/test_production.py::test_release` | E2E テスト |
-| `DS-TS-AUTO-ROLLBACK-E2E` | `e2e/test_production.py::test_auto_rollback` | E2E テスト |
+| `DS-TS-AUTO-ROLLBACK-WITH-WAIT-UNIT-E2E` | `e2e/test_production.py::test_auto_rollback` | E2E テスト |
 | `DS-TS-PRODUCTION-OPERATIONS-E2E` | `e2e/test_production.py::test_production_operations` | E2E テスト |
-| `DS-TS-PRODUCTION-DOTENV-AND-LIMITS-E2E` | `e2e/test_production.py::test_production_dotenv_and_limits` | E2E テスト |
+| `DS-TS-PRODUCTION-DOTENV-AND-LIMITS-WITH-WAIT-UNIT-E2E` | `e2e/test_production.py::test_production_dotenv_and_limits` | E2E テスト |
 | `DS-TS-PRODUCTION-RELAY-E2E` | `e2e/test_production_relay.py::test_production_relay` | E2E テスト |
-| `DS-TS-MONITORING-AND-EMAIL-E2E` | `e2e/test_monitoring_and_email.py::test_monitoring_and_email` | E2E テスト |
+| `DS-TS-MONITORING-AND-EMAIL-WITH-MOCK-INTERVALS-E2E` | `e2e/test_monitoring_and_email.py::test_monitoring_and_email` | E2E テスト |
 | `DS-TS-PRODUCTION-SCREEN-E2E` | `e2e/test_production.py::test_production_screen` | E2E テスト |
 | `DS-TS-PRODUCTION-SCREEN-E2E` | `e2e/test_production.py::test_production_screen_nas_mount` | E2E テスト（NAS のマウントの手順。real モードだけ） |
 | `DS-TS-NAS-MOUNT-FROM-SCREEN-E2E` | `e2e/test_nas_mount_from_screen.py::test_nas_mount_from_screen` | E2E テスト（real モードだけ） |
