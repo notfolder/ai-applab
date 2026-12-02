@@ -1,7 +1,6 @@
 """本番環境の E2E。作成、リリース、自動で前の版に戻す、操作、本番の .env と上限、削除の規則、画面、共通のスキル。"""
 
 import re
-import time
 from typing import Any, Callable
 
 import pytest
@@ -37,11 +36,11 @@ from conftest import (
     set_basic_dotenv,
     set_origin,
     stack_container,
-    startup_wait_seconds,
     stop_environment,
     unique,
     wait_for_mail,
     wait_production,
+    wait_production_operation,
     wait_until,
     write_in_environment,
 )
@@ -180,9 +179,9 @@ def test_auto_rollback(make_user: Callable[..., dict[str, str]], login: Callable
     # 1. 起動しない版をリリースする
     commit_production_app(x["id"], "version-2", broken=True)
     assert applab(x["id"], "prod", "release")[0] == 0
-    # 2. 2 分（起動を待つ時間の単位で 2 つ分）待つと、自動で前の版に戻り、メールが届いている
-    time.sleep(startup_wait_seconds(2))
-    after = wait_production(api, x["id"], "running", 10, last_result="起動しなかったので前の版に戻しました")
+    # 2. リリースと自動で前の版に戻す操作が終わると（600 秒まで待つ）、前の版に戻り、メールが届いている
+    after = wait_production_operation(api, x["id"])
+    assert (after["state"], after["last_result"]) == ("running", "起動しなかったので前の版に戻しました")
     assert after["current"]["commit"] == first
     out = applab(x["id"], "prod", "show")[1]
     assert "最後の結果\t起動しなかったので前の版に戻しました" in out
@@ -261,8 +260,8 @@ def test_production_dotenv_and_limits(make_user: Callable[..., dict[str, str]], 
     assert (code, err.strip()) == (1, "項目の名前は半角の英大文字、数字、下線にしてください")
     # 2. 起動しない値は前に戻る
     assert applab(x["id"], "prod", "env", "set", "WEB_PORT", "9999")[0] == 0
-    time.sleep(startup_wait_seconds(2))
-    wait_production(api, x["id"], "running", 10, last_result="起動しなかったので本番の .env を前に戻しました")
+    after = wait_production_operation(api, x["id"])
+    assert (after["state"], after["last_result"]) == ("running", "起動しなかったので本番の .env を前に戻しました")
     assert "WEB_PORT\t8000" in applab(x["id"], "prod", "env", "list")[1].splitlines()
     page = login(owner)
     assert "version-1" in page_text(page, app_url(detail))

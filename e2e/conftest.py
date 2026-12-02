@@ -33,6 +33,8 @@ CREATE_TIMEOUT = 180
 MAILPIT = os.environ.get("E2E_MAILPIT_URL", "http://mailpit:8025")
 PRODUCTION_APP_DIR = os.path.join(os.path.dirname(__file__), "apps", "production-app")
 RELEASE_TIMEOUT = 900
+# 本番環境の操作（再起動、リリースと自動で前の版に戻す操作など）が終わるのを待つ上限の秒数
+OPERATION_TIMEOUT = 600
 # 後片付けで同時に消す数（コンテナ、ネットワーク、保存領域のそれぞれ）
 CLEANUP_WORKERS = 8
 # mock モードだけ基準の設定に書く秒数（監視の間隔と送り直しの待ち時間は要件の 10 分の 1。real モードは書かない）
@@ -118,11 +120,6 @@ def base_settings() -> dict[str, Any]:
 def monitor_wait_seconds(minutes: float) -> float:
     """要件の待ち時間（分）を、設定の監視の間隔に合わせた秒数にする（要件の時間 × 監視の間隔 ÷ 60）。"""
     return minutes * 60 * base_settings().get("monitor_interval_seconds", 60) / 60
-
-
-def startup_wait_seconds(minutes: float) -> float:
-    """要件の起動を待つ時間（分）を、設定の起動を待つ時間の単位に合わせた秒数にする（分 × 単位）。"""
-    return minutes * base_settings().get("startup_wait_unit_seconds", 60)
 
 
 def write_settings(settings: dict[str, Any]) -> None:
@@ -905,6 +902,18 @@ def wait_production(
         return body if all(body.get(key) == value for key, value in expected.items()) else None
 
     return wait_until(check, timeout, 2, what=f"本番環境が {state} になること")
+
+
+def wait_production_operation(api: Api, environment_id: int, timeout: float = OPERATION_TIMEOUT) -> dict[str, Any]:
+    """本番環境の操作が終わる（状態が「動作中」か「起動しなかった」になり、実行中の操作が無くなる）まで待つ。"""
+
+    def check() -> Any:
+        body = production_of(api, environment_id)
+        if body.get("state") not in ("running", "startup_failed") or body.get("busy"):
+            return None
+        return body
+
+    return wait_until(check, timeout, 2, what="本番環境の操作が終わること")
 
 
 def create_production(api: Api, environment_id: int) -> dict[str, Any]:
