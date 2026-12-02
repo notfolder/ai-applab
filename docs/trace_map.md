@@ -221,9 +221,9 @@
 | `DS-TS-USER-ADMINISTRATION-E2E` | `e2e/test_users_and_settings.py::test_user_administration` | E2E テスト |
 | `DS-TS-CONNECTION-SETTINGS-WITH-OPTIONAL-GIT-TOKEN-E2E` | `e2e/test_users_and_settings.py::test_connection_settings` | E2E テスト |
 | `DS-TS-ADMIN-CLEANUP-CLI-E2E` | `e2e/test_users_and_settings.py::test_admin_cleanup_cli` | E2E テスト |
-| `DS-TS-ENVIRONMENT-CREATION-WITH-SET-HOME-ONLY-E2E` | `e2e/test_environments.py::test_environment_creation_with_set` | E2E テスト |
-| `DS-TS-ANNOUNCEMENTS-AND-SET-UPDATE-E2E` | `e2e/test_environments.py::test_announcements_and_set_update` | E2E テスト |
-| `DS-TS-ENVIRONMENT-CREATION-ERRORS-E2E` | `e2e/test_environments.py::test_environment_creation_errors` | E2E テスト |
+| `DS-TS-ENVIRONMENT-CREATION-WITH-COMBINED-SETS-E2E` | `e2e/test_environments.py::test_environment_creation_with_set` | E2E テスト |
+| `DS-TS-ANNOUNCEMENTS-AND-COMBINED-SET-UPDATE-E2E` | `e2e/test_environments.py::test_announcements_and_set_update` | E2E テスト |
+| `DS-TS-ENVIRONMENT-CREATION-ERRORS-WITH-SET-NAME-E2E` | `e2e/test_environments.py::test_environment_creation_errors` | E2E テスト |
 | `DS-TS-ENVIRONMENT-OPERATIONS-E2E` | `e2e/test_environments.py::test_environment_operations` | E2E テスト |
 | `DS-TS-OWNER-ONLY-ACCESS-E2E` | `e2e/test_environments.py::test_owner_only_access` | E2E テスト |
 | `DS-TS-APP-PUBLISHING-AND-GATE-E2E` | `e2e/test_apps_and_storage.py::test_app_publishing_and_gate` | E2E テスト |
@@ -417,4 +417,3 @@
 | `DS-FN-READ-OPTIONAL-DOTENV-SECRET` | `environment/tools/applab_secrets.py::read_optional_dotenv_secret` | 関数 |
 | `DS-FN-PREPARE-ENVIRONMENT-ENTER-PAGE-TO-TOP` | `src/applab/services/gate.py::GateService.prepare_enter_page` | 関数 |
 | `DS-TS-GIT-SETTINGS-WITHOUT-TOKEN-E2E` | `e2e/test_settings_command.py::test_git_settings_without_token` | E2E テスト |
-| `DS-TS-OPEN-FIRST-CONVERSATION-E2E` | `e2e/test_environments.py::test_open_first_conversation` | E2E テスト |

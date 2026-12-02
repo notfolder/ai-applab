@@ -159,19 +159,19 @@ def test_environment_operations_by_command(make_user: Callable[..., dict[str, st
 
     # 1. セットの一覧と環境の一覧 → セットと X が出る
     code, out, _err = applab(x_id, "set", "list")
-    assert code == 0 and "with-prompt\t最初の指示文を持つセット" in _lines(out)
+    assert code == 0 and "s1\tスキルを 2 つ持つセット\t" in _lines(out)
     row = _env_row(x_id, env_x["name"])
     assert row[1:4] == ["-", "稼働中", "0"]
     assert _env_row(x_id, env_y["name"]) == []
 
     # 2. 名前とセットを指定して環境 Z を作る → 依頼を受け付けました
     started = time.monotonic()
-    assert applab(x_id, "env", "create", z_name, "--set", "no-prompt") == (0, f"{ACCEPTED}\n", "")
+    assert applab(x_id, "env", "create", z_name, "--set", "s2") == (0, f"{ACCEPTED}\n", "")
 
     # 3. Z が 3 分以内に稼働中になる
     _wait_env_state(x_id, z_name, "稼働中", 180)
     assert time.monotonic() - started < 180
-    assert _env_row(x_id, z_name)[1] == "no-prompt"
+    assert _env_row(x_id, z_name)[1] == "s2"
 
     # 4. Z を停止し、すぐにもう一度停止する → 2 回目はほかの操作を実行中です
     assert applab(x_id, "env", "stop", "--env", z_name) == (0, f"{ACCEPTED}\n", "")
@@ -500,7 +500,7 @@ def test_common_skills_guide_settings(make_user: Callable[..., dict[str, str]]) 
     assert code == 0
     for operation in ("applab nas list", "applab nas add", "applab nas remove"):
         assert operation in nas_skill, operation
-    code, skills = run_in_environment(env_id, "grep -rl 'nas-mount ' /home/node/.claude/skills || true")
+    code, skills = run_in_environment(env_id, "grep -rlR 'nas-mount ' /home/node/.claude/skills/ || true")
     assert skills.strip() == "", skills
 
 

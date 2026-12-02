@@ -691,6 +691,26 @@ def body_text(page: Any) -> str:
     return str(page.locator("body").inner_text())
 
 
+ENTER_PATH = "/__applab_enter"
+
+
+def open_environment_screen(page: Any, environment: dict[str, Any]) -> Any:
+    """ログインした画面で、環境の画面の URL を開き、入るためのページを通って claudecodeui の先頭が出るまで待つ。"""
+    page.goto(environment["screen_url"])
+    page.wait_for_url(lambda url: ENTER_PATH not in url)
+    page.wait_for_load_state("networkidle")
+    page.locator("textarea").first.wait_for()
+    return page
+
+
+def ask_in_conversation(screen: Any, message: str) -> None:
+    """claudecodeui の画面の入力欄に頼みごとを書いて送る（新しい会話の画面で呼ぶと、新しい会話を始める）。"""
+    box = screen.locator("textarea").first
+    box.click()
+    box.fill(message)
+    box.press("Enter")
+
+
 def cli(*arguments: str) -> tuple[int, str]:
     """基盤のコンテナの中で、管理用のコマンドを実行する。"""
     result = stack_container("applab").exec_run(["python", "-m", "applab.cli", *arguments], demux=True)
