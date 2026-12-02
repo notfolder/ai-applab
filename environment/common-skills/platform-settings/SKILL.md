@@ -21,7 +21,7 @@ applab share set <ユーザー名> read|readwrite [--env <環境>]
 applab share remove <ユーザー名> [--env <環境>]
 applab env list
 applab env show [--env <環境>]
-applab env create <名前> [--set <セット>] [--repository <URL>]
+applab env create <名前> [--set <セット>]... [--repository <URL>]
 applab env stop [--env <環境>]
 applab env resume --env <環境>
 applab env delete [--env <環境>] [--yes]
@@ -62,7 +62,8 @@ applab prod audit [--env <環境>]
 - `applab app`、`applab viewer`、`applab nas` の操作に `--prod` を付けると、対象の環境の本番環境の公開アプリ、開ける人、NAS のマウントを指す（例: `applab app add web 8000 --prod`）。本番環境が無ければ「本番環境はありません」になる。
 - `applab prod` の操作は、`--env` を付けなければ、このコマンドを実行した環境の本番環境が対象になる。時間のかかる操作（作成、リリース、前の版に戻す、再起動、停止、再開、削除、本番の .env と上限の変更）は「依頼を受け付けました」と出して終わるので、`applab prod show` で状態と最後の結果を確かめる。本番環境の運用は、本番環境の運用のスキル（production-operations）を参照する。
 - `applab user transfer` は環境の持ち主を変える。持ち主が管理者のときだけできる。
-- `applab env create <名前> --repository <URL>` で、既存のリポジトリを作業フォルダへ clone した環境を作れる。clone に失敗すると環境はエラーになり、`applab env show` の「エラー」の行に理由が出る。
+- 環境の作成の例: `applab env create <名前> --set <セットの名前> --set <セットの名前> --repository <URL>`。`--set` は繰り返して、セットをいくつでも選べる。付けなければセットを入れない。選べるセットは `applab set list` で見る（名前、説明、グループがタブで区切って出る）。同じグループのセットは 1 つの環境に 1 つだけ選べる（2 つ以上選ぶと「isdd と ai-dlc は同時に選べません（グループ: AI開発フロー）」のように断られる）。
+- `applab env create <名前> --repository <URL>` で、既存のリポジトリを作業フォルダへ clone した環境を作れる。clone に失敗すると環境はエラーになり、`applab env show` の「エラー」の行に理由が出る。セットを取得できない、セットの中身の形が正しくない、選んだセットどうしや共通のスキルと同じ名前のスキルがある、のどれかでも環境はエラーになり、同じ行に理由が出る。
 - `applab prod show` には、リモートの既定のブランチ（リリースできるコミットのあるブランチ）の名前が出る。
 - Git の接続先の変更は、GitLab なら `applab settings git --kind gitlab --host <ホスト名> --name <名前> --email <メールアドレス>`、GitHub なら `applab settings git --kind github --name <名前> --email <メールアドレス>`。GitHub ではホスト名を付けない（ホスト名は github.com に決まる。付けると「GitHub ではホスト名を指定しません」で断られる）。`applab settings git --kind none` で Git の接続先を未登録に戻す。
 - アクセストークンは任意。`.env` に `APPLAB_GIT_TOKEN` が無ければ、登録済みのトークンを残す（登録済みのトークンが無ければ、トークンなしで登録する）。`--clear-token` を付けると、登録済みのアクセストークンを消す（`.env` の `APPLAB_GIT_TOKEN` と一緒には使えない）。
@@ -94,6 +95,13 @@ applab prod audit [--env <環境>]
 - `applab` は `.env` を書き換えない。要らなくなった秘密は、持ち主に消してもらうか、頼まれたら AI が消す。
 - `applab` の出力には、パスワードは出ず、キーとアクセストークンは末尾 4 文字だけが出る。
 - SMB 共有では、`.env` は一覧に出ず、開けない。
+- 環境の画面（claudecodeui）のファイルの一覧にも `.env` は出ない（`.gitignore` に入っているため）。持ち主は、会話に出したリンクから開いて書く。次の 3 つの場面では、`.env` の Markdown のリンクを会話に出す。
+  1. `.env` を作ったとき
+  2. 持ち主に `.env` を直してもらうとき（キーやパスワードを書いてもらうときなど）
+  3. 持ち主が `.env` を見たい、直したいと言ったとき
+- リンクの形は `[.env](/workspace/<環境の名前>/.env)`。`<環境の名前>` は環境変数 `APPLAB_APP_DIR` の最後の部分。パスを ``` で囲まず、そのまま Markdown のリンクとして書く。
+- `.env` が無ければ、先に空の `.env` を作り、作業フォルダの `.gitignore` に `.env` の行があることを確かめ（無ければ足し）、それからリンクを出す。`.env` は `.gitignore` に入れたままにする。
+- 秘密のなかには、`.env` ではなく基盤の画面で登録するものもある。AI のキーと Git のアクセストークンは個人設定画面、本番環境の秘密は本番環境の詳細画面、パスワードは個人設定画面か利用者の管理画面で登録できることも、あわせて案内する。
 - 断られたときの文言: 「Git リポジトリの中で実行してください」「.env がありません」「.env が Git の管理から外れていません。.gitignore に .env を足してください」「.env に APPLAB_AI_KEY がありません」（欠けている変数の名前が出る）。
 
 ## 頼まれたときだけ設定を変える
@@ -114,8 +122,4 @@ applab prod audit [--env <環境>]
 - 作業フォルダの場所は、環境変数 `APPLAB_APP_DIR` に入っている。
 - `/workspace` の直下には書き込めない（ファイルもフォルダも作れない）。書き込めるのは、作業フォルダと worktree のフォルダ（/workspace/<環境の名前>-worktrees）だけ。
 - 既存のリポジトリを使うときは、環境の作成でリポジトリの URL を指定するか（`applab env create <名前> --repository <URL>`）、空の作業フォルダで clone する（`git clone <URL> .`）。作業フォルダの下にアプリごとのフォルダは作らない。
-- 2 つ目のアプリを頼まれたら、持ち主に「別の環境を作ってください」と案内する。持ち主に頼まれたら、`applab env create <名前>` で作れる（`--set <セット>` でセットも選べる。選べるセットは `applab set list` で見る）。
-
-## 利用者への質問の仕方
-
-選択肢を並べて選ばせる機能は使わず、文章で質問する（例: 「公開アプリの名前とポート番号を教えてください」）。
+- 2 つ目のアプリを頼まれたら、持ち主に「別の環境を作ってください」と案内する。持ち主に頼まれたら、`applab env create <名前>` で作れる（`--set <セット>` を繰り返してセットをいくつでも選べる。選べるセットとグループは `applab set list` で見る。同じグループのセットは 1 つだけ選べる）。
