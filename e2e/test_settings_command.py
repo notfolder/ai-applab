@@ -23,12 +23,14 @@ from conftest import (
     Api,
     app_path,
     applab,
+    ask_in_conversation,
     body_text,
     configure_ai,
     create_environment,
     create_public_app_repository,
     delete_environment,
     make_workspace_repository,
+    open_environment_screen,
     open_page,
     run_in_app_git,
     run_in_environment,
@@ -287,6 +289,95 @@ def test_secrets_from_dotenv(make_user: Callable[..., dict[str, str]]) -> None:
     finally:
         smbclient.reset_connection_cache()
     assert run_in_environment(env_id, "test -f .env")[0] == 0
+
+
+def test_dotenv_link_guide(make_user: Callable[..., dict[str, str]], login: Callable[..., Any]) -> None:
+    """AI が .env のリンクを会話に出し、利用者が claudecodeui でそのリンクから .env を開いて書け、.env は Git の
+    管理から外れたままで、SMB 共有では見えないこと。"""
+    owner, user_b = make_user("dotenv"), make_user("dotenvb", ai=False)
+    api = Api(owner["username"], PASSWORD)
+    environment = create_environment(api, "appx")
+    env_id = environment["id"]
+    share = f"{owner['username']}-appx"
+    assert api.put(
+        f"/api/environments/{env_id}/share-permissions/{user_b['username']}", {"permission": "read"}
+    ).status_code == 200
+    # 作業フォルダを Git リポジトリにし、.env を含まない行だけの .gitignore をコミットする
+    make_workspace_repository(env_id, ignore_dotenv=False)
+    write_in_environment(env_id, app_path(env_id, ".gitignore"), "node_modules/\n")
+    code, output = run_in_environment(
+        env_id, "git add .gitignore && git -c user.name=e2e -c user.email=e2e@example.test commit -q -m first"
+    )
+    assert code == 0, output
+    assert run_in_environment(env_id, "test -e .env")[0] != 0
+
+    # 1. 共通のスキルの文書を読む → リンクを出す 3 つの場面、リンクの形、.env が無いときのこと、秘密ごとの登録先の画面
+    code, guide = run_in_environment(env_id, "cat /home/node/.claude/skills/platform-settings/SKILL.md")
+    assert code == 0, guide
+    secrets = guide.split("## 秘密は .env に書く", 1)[1].split("\n## ", 1)[0]
+    for text in (
+        "`.env` を作ったとき",
+        "持ち主に `.env` を直してもらうとき",
+        "持ち主が `.env` を見たい、直したいと言ったとき",
+        "`[.env](/workspace/<環境の名前>/.env)`",
+        "空の `.env` を作り",
+        "`.gitignore` に `.env` の行があることを確かめ",
+        "個人設定画面",
+        "本番環境の詳細画面",
+        "利用者の管理画面",
+    ):
+        assert text in secrets, text
+
+    # 2. claudecodeui の会話で、AI に .env を見たいと頼む → .env へ移る押せるリンクが返る
+    screen = open_environment_screen(login(owner), environment)
+    if MODE == "mock":
+        # 模擬の AI はファイルを作れないので、AI の操作の代わりに、環境の利用者として空の .env を作り .gitignore に足す
+        code, output = run_in_environment(env_id, "touch .env && printf '.env\\n' >> .gitignore")
+        assert code == 0, output
+        ask_in_conversation(screen, ".env を見たい（/workspace/appx/.env）")
+    else:
+        ask_in_conversation(screen, ".env を見たい")
+    link = screen.locator("a[href='/workspace/appx/.env']")
+    link.first.wait_for(timeout=300000)
+    assert link.first.inner_text().strip() == ".env"
+    assert link.first.evaluate("element => element.closest('code, pre') === null")
+    if MODE == "real":
+        assert run_in_environment(env_id, "test -f .env")[0] == 0
+
+    # 3. リンクを押して開き、APPLAB_AI_KEY を書いて、claudecodeui の保存の操作で保存する
+    key = "sk-e2e-link-key-2468"
+    link.first.click()
+    editor = screen.locator(".cm-content")
+    editor.wait_for()
+    editor.click()
+    screen.keyboard.press("Control+End")
+    screen.keyboard.type(f"APPLAB_AI_KEY={key}")
+    screen.get_by_title("Save", exact=True).click()
+
+    # 4. 環境の中で、.env の中身、.gitignore、git status を確かめる
+    wait_until(
+        lambda: f"APPLAB_AI_KEY={key}" in run_in_environment(env_id, "cat .env")[1], 30, what="保存した .env の中身"
+    )
+    ignored = run_in_environment(env_id, "cat .gitignore")[1].splitlines()
+    assert ".env" in [line.strip() for line in ignored], ignored
+    code, status = run_in_environment(env_id, "git status --porcelain --untracked-files=all")
+    assert code == 0 and ".env" not in [line[3:].strip() for line in status.splitlines()], status
+
+    # 5. B で SMB 共有に接続し、.env を探して開く → 一覧に出ず、開けない
+    smb_session(user_b["username"], PASSWORD)
+    try:
+        names = smbclient.listdir(smb_path(share))
+        assert ".gitignore" in names
+        assert ".env" not in names
+        opened = True
+        try:
+            with smbclient.open_file(smb_path(share, ".env"), mode="r") as handle:
+                handle.read()
+        except Exception:
+            opened = False
+        assert opened is False
+    finally:
+        smbclient.reset_connection_cache()
 
 
 def test_missing_dotenv_variable(make_user: Callable[..., dict[str, str]]) -> None:

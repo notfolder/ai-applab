@@ -1,7 +1,9 @@
-"""利用者の管理、接続設定、管理用のコマンドのシナリオ。"""
+"""利用者の管理、接続設定、管理用のコマンド、接続先を指定した環境の自動モードのシナリオ。"""
 
+import json
 from typing import Any, Callable
 
+import pytest
 from conftest import (
     ADMIN_PASSWORD,
     ADMIN_USERNAME,
@@ -10,10 +12,16 @@ from conftest import (
     MOCK_AI_URL,
     MODE,
     PASSWORD,
+    REAL_AI_KEY,
+    REAL_AI_MODEL,
+    REAL_AI_URL,
     Api,
+    ask_in_conversation,
+    body_text,
     cli,
     configure_ai,
     create_environment,
+    open_environment_screen,
     open_page,
     resume_environment,
     run_in_environment,
@@ -235,3 +243,55 @@ def test_admin_cleanup_cli(make_user: Callable[..., dict[str, str]], login: Call
     page.get_by_test_id("env-create-link").wait_for()
     assert page.get_by_test_id(f"env-row-{name}").count() == 0
     assert f"\t{name}\t" not in cli("list")[1]
+
+
+# ---- 接続先を指定した環境の自動モード ----
+
+
+def _endpoint_settings() -> dict[str, Any]:
+    """「接続先を指定」の接続設定（mock モードは模擬の AI サーバー、real モードは .env の AI の接続先）。"""
+    if MODE == "mock":
+        return {"ai_mode": "endpoint", "ai_base_url": MOCK_AI_URL, "ai_key": MOCK_AI_KEY}
+    return {"ai_mode": "endpoint", "ai_base_url": REAL_AI_URL, "ai_key": REAL_AI_KEY, "ai_model": REAL_AI_MODEL}
+
+
+def _auto_mode_variable(environment_id: int) -> tuple[int, str]:
+    """環境の中で、環境の利用者として printenv CLAUDE_CODE_AUTO_MODE_SERVER を実行した終了コードと出力。"""
+    return run_in_environment(environment_id, "printenv CLAUDE_CODE_AUTO_MODE_SERVER")
+
+
+def test_auto_mode_with_endpoint(make_user: Callable[..., dict[str, str]], login: Callable[..., Any]) -> None:
+    """AI の接続先を指定した環境では、自動モードの判定を Claude Code 自身が行い、判定を返さない接続先でも
+    自動モードで操作が進み、月額契約の環境には設定が付かないこと。"""
+    if MODE == "real" and not REAL_AI_URL:
+        pytest.skip("real モードで接続先を指定できる AI（E2E_AI_BASE_URL）が無い")
+    user_a, user_b = make_user("autoa", ai=False), make_user("autob", ai=False)
+    api_a, api_b = Api(user_a["username"], PASSWORD), Api(user_b["username"], PASSWORD)
+    assert api_a.put("/api/connection-settings", _endpoint_settings()).status_code == 200
+    assert api_b.put("/api/connection-settings", {"ai_mode": "subscription"}).status_code == 200
+
+    # 1. A で環境 X を作り、環境変数 CLAUDE_CODE_AUTO_MODE_SERVER を確かめる → 0
+    env_x = create_environment(api_a, unique("envx"))
+    assert _auto_mode_variable(env_x["id"]) == (0, "0\n")
+
+    # 2. X の自動モードの会話で、コマンドの実行を伴う作業を頼む → 確認の表示なしでコマンドが実行される
+    #    （mock モードでは、模擬の AI はコマンドの実行を頼めないので、権限の扱いの既定が自動モードであることで代える）
+    settings = json.loads(run_in_environment(env_x["id"], "cat ~/.claude/settings.json")[1])
+    assert settings["permissions"]["defaultMode"] == "auto"
+    if MODE == "real":
+        screen = open_environment_screen(login(user_a), env_x)
+        ask_in_conversation(screen, "作業フォルダで touch auto-mode-ok.txt を実行してください")
+        wait_until(
+            lambda: run_in_environment(env_x["id"], "test -f auto-mode-ok.txt")[0] == 0, 300, 5, "AI が実行したコマンド"
+        )
+        assert "Auto mode is unavailable" not in body_text(screen)
+
+    # 3. B で環境 Y を作り、同じ環境変数を確かめる → 無い（終了コード 1 で何も出ない）
+    env_y = create_environment(api_b, unique("envy"))
+    assert _auto_mode_variable(env_y["id"]) == (1, "")
+
+    # 4. B の AI の接続方式を「接続先を指定」に変え、Y を停止して再開する → 0
+    assert api_b.put("/api/connection-settings", _endpoint_settings()).status_code == 200
+    stop_environment(api_b, env_y["id"])
+    resume_environment(api_b, env_y["id"])
+    assert _auto_mode_variable(env_y["id"]) == (0, "0\n")

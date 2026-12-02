@@ -295,6 +295,82 @@ def test_environment_creation_errors(make_user: Callable[..., dict[str, str]], l
         delete_environment(api, environment)
 
 
+def _error_by_screen(page: Any, api: Api, owner_env_id: int, name: str, *set_names: str) -> str:
+    """環境の作成画面でセットを選んで環境を作り、エラーになるのを待って、一覧と applab env show の理由を確かめて消す。"""
+    _create_by_screen(page, name, *set_names)
+    _row(page, name).wait_for()
+    _wait_row_state(page, name, "エラー", 120)
+    reason = _row(page, name).get_by_test_id("env-error").inner_text().strip()
+    code, out, _err = applab(owner_env_id, "env", "show", "--env", name)
+    assert code == 0 and f"エラー\t{reason}" in out.splitlines(), out
+    environment = next(e for e in api.get("/api/environments").json() if e["name"] == name)
+    delete_environment(api, environment)
+    return reason
+
+
+def test_skill_set_combination_rules(make_user: Callable[..., dict[str, str]], login: Callable[..., Any]) -> None:
+    """同じグループのセットを画面とコマンドで断り、コマンドで複数のセットを指定でき、セットのリポジトリの形と
+    スキルの名前の重複の誤りで環境をエラーにすること。"""
+    user = make_user("combo")
+    api = Api(user["username"], PASSWORD)
+    env_x = create_environment(api, unique("envx"))
+    x_id = env_x["id"]
+    page = login(user)
+    same_group = "isdd と ai-dlc は同時に選べません（グループ: AI開発フロー）"
+
+    # 1. X の中で applab set list → 1 行に 1 件、名前、説明、グループ（isdd と ai-dlc だけ「AI開発フロー」）
+    code, out, err = applab(x_id, "set", "list")
+    assert (code, err) == (0, ""), err
+    rows = [line.split("\t") for line in out.splitlines() if line]
+    assert [row[0] for row in rows] == list(TEST_SKILL_SETS)
+    for row in rows:
+        assert len(row) == 3, row
+        assert row[1] == TEST_SKILL_SETS[row[0]]["description"]
+        assert row[2] == ("AI開発フロー" if row[0] in ("isdd", "ai-dlc") else ""), row
+
+    # 2. 環境の作成画面で isdd と ai-dlc にチェックを入れて作成する → チェック欄の下に文言が出て、環境は作られない
+    page.goto(f"{BASE}/environments/new")
+    page.get_by_test_id("create-set-group-isdd").wait_for()
+    assert page.get_by_test_id("create-set-group-isdd").inner_text().strip() == "グループ: AI開発フロー"
+    assert page.get_by_test_id("create-set-group-guide").count() == 0
+    _create_by_screen(page, unique("envg"), "isdd", "ai-dlc")
+    page.get_by_test_id("create-error-sets").wait_for()
+    assert page.get_by_test_id("create-error-sets").inner_text().strip() == same_group
+    assert page.get_by_test_id("create-set-isdd").is_checked() and page.get_by_test_id("create-set-ai-dlc").is_checked()
+    assert len(api.get("/api/environments").json()) == 1
+
+    # 3. applab env create env-p --set isdd --set ai-dlc → 同じ文言で終了コード 1、環境は作られない
+    assert applab(x_id, "env", "create", "env-p", "--set", "isdd", "--set", "ai-dlc") == (1, "", same_group + "\n")
+    assert len(api.get("/api/environments").json()) == 1
+
+    # 4. applab env create env-q --set isdd --set guide --set guide → 受け付け、一覧と詳細のセットの名前は「isdd, guide」
+    assert applab(x_id, "env", "create", "env-q", "--set", "isdd", "--set", "guide", "--set", "guide") == (
+        0,
+        "依頼を受け付けました\n",
+        "",
+    )
+    env_q = next(e for e in api.get("/api/environments").json() if e["name"] == "env-q")
+    wait_state(api, env_q["id"], "running")
+    listed = [line.split("\t") for line in applab(x_id, "env", "list")[1].splitlines()]
+    assert next(row for row in listed if row[0] == "env-q")[1] == "isdd, guide"
+    code, out, _err = applab(x_id, "env", "show", "--env", "env-q")
+    assert code == 0 and "セット\tisdd, guide" in out.splitlines(), out
+    code, skills = run_in_environment(env_q["id"], "ls -A ~/.agents/skills")
+    assert code == 0 and {"isdd-a", "g-a"} <= set(skills.split()), skills
+    delete_environment(api, env_q)
+
+    # 5. applab env create env-r --set nothing → 「そのセットはありません: nothing」で終了コード 1
+    assert applab(x_id, "env", "create", "env-r", "--set", "nothing") == (1, "", "そのセットはありません: nothing\n")
+
+    # 6〜8. 画面で guide と dup、common-dup、bad を選んで作る → それぞれエラーになり理由が出る（9 を前倒しして消す）
+    assert _error_by_screen(page, api, x_id, "env-s", "guide", "dup") == "セット guide と dup に同じ名前のスキル g-a があります"
+    assert _error_by_screen(page, api, x_id, "env-t", "common-dup") == (
+        "セット common-dup と共通のスキルに同じ名前のスキル nas-mount があります"
+    )
+    assert _error_by_screen(page, api, x_id, "env-u", "bad") == "セット bad に skills/ 以外のファイルがあります: CLAUDE.md"
+    assert [e["name"] for e in api.get("/api/environments").json()] == [env_x["name"]]
+
+
 def test_environment_operations(make_user: Callable[..., dict[str, str]], login: Callable[..., Any]) -> None:
     """環境の停止、再開、削除、データの保持、操作の重なり、基盤の再起動。"""
     user = make_user("ops")

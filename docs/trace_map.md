@@ -221,9 +221,11 @@
 | `DS-TS-USER-ADMINISTRATION-E2E` | `e2e/test_users_and_settings.py::test_user_administration` | E2E テスト |
 | `DS-TS-CONNECTION-SETTINGS-WITH-OPTIONAL-GIT-TOKEN-E2E` | `e2e/test_users_and_settings.py::test_connection_settings` | E2E テスト |
 | `DS-TS-ADMIN-CLEANUP-CLI-E2E` | `e2e/test_users_and_settings.py::test_admin_cleanup_cli` | E2E テスト |
+| `DS-TS-AUTO-MODE-WITH-ENDPOINT-E2E` | `e2e/test_users_and_settings.py::test_auto_mode_with_endpoint` | E2E テスト |
 | `DS-TS-ENVIRONMENT-CREATION-WITH-COMBINED-SETS-E2E` | `e2e/test_environments.py::test_environment_creation_with_set` | E2E テスト |
 | `DS-TS-ANNOUNCEMENTS-AND-COMBINED-SET-UPDATE-E2E` | `e2e/test_environments.py::test_announcements_and_set_update` | E2E テスト |
 | `DS-TS-ENVIRONMENT-CREATION-ERRORS-WITH-SET-NAME-E2E` | `e2e/test_environments.py::test_environment_creation_errors` | E2E テスト |
+| `DS-TS-SKILL-SET-COMBINATION-RULES-E2E` | `e2e/test_environments.py::test_skill_set_combination_rules` | E2E テスト |
 | `DS-TS-ENVIRONMENT-OPERATIONS-E2E` | `e2e/test_environments.py::test_environment_operations` | E2E テスト |
 | `DS-TS-OWNER-ONLY-ACCESS-E2E` | `e2e/test_environments.py::test_owner_only_access` | E2E テスト |
 | `DS-TS-APP-PUBLISHING-AND-GATE-E2E` | `e2e/test_apps_and_storage.py::test_app_publishing_and_gate` | E2E テスト |
@@ -237,6 +239,7 @@
 | `DS-TS-USER-ADMINISTRATION-BY-COMMAND-E2E` | `e2e/test_settings_command.py::test_user_administration_by_command` | E2E テスト |
 | `DS-TS-COMMON-SKILLS-GUIDE-SETTINGS-WITH-APP-FOLDER-E2E` | `e2e/test_settings_command.py::test_common_skills_guide_settings` | E2E テスト |
 | `DS-TS-UI-LANGUAGE-FROM-BROWSER-E2E` | `e2e/test_settings_command.py::test_ui_language_from_browser` | E2E テスト |
+| `DS-TS-DOTENV-LINK-GUIDE-E2E` | `e2e/test_settings_command.py::test_dotenv_link_guide` | E2E テスト |
 | `DS-TS-NESTED-DOCKER-COMPOSE-APP-E2E` | `e2e/test_apps_and_storage.py::test_nested_docker_compose_app` | E2E テスト |
 | `DS-TS-NESTED-DOCKER-AFTER-RECREATION-E2E` | `e2e/test_apps_and_storage.py::test_nested_docker_after_recreation` | E2E テスト |
 | `DS-TS-MOCK-AI-SERVER` | `e2e/test_environments.py::test_environment_creation_with_set` | 模擬の AI サーバーに会話の要求が届くことを確かめるテスト |
