@@ -37,6 +37,9 @@ RELEASE_TIMEOUT = 900
 OPERATION_TIMEOUT = 600
 # 後片付けで同時に消す数（コンテナ、ネットワーク、保存領域のそれぞれ）
 CLEANUP_WORKERS = 8
+# 後片付けでコンテナの削除を Docker に断られたときに試す回数と、試し直す前に待つ秒数
+CONTAINER_REMOVE_ATTEMPTS = 3
+CONTAINER_REMOVE_RETRY_SECONDS = 5
 # mock モードだけ基準の設定に書く秒数（監視の間隔と送り直しの待ち時間は要件の 10 分の 1。real モードは書かない）
 MOCK_INTERVALS = {
     "monitor_interval_seconds": 6,
@@ -171,6 +174,24 @@ def run_in_parallel(action: Callable[[Any], None], items: list[Any]) -> None:
             future.result()
 
 
+def remove_container(container: Any) -> None:
+    """コンテナを消す。Docker が止める合図の終わりを受け取れなかったと断ったときは、待って消し直す。
+
+    入れ子の Docker を持つコンテナを同時に止めると、Docker が「止めた通知を受け取れなかった」と 500 を返すことがある
+    （コンテナはその少しあとに止まる）。CONTAINER_REMOVE_ATTEMPTS 回断られたら、その例外を上げる。
+    """
+    for attempt in range(1, CONTAINER_REMOVE_ATTEMPTS + 1):
+        try:
+            container.remove(force=True, v=True)
+            return
+        except docker.errors.NotFound:
+            return
+        except docker.errors.APIError:
+            if attempt == CONTAINER_REMOVE_ATTEMPTS:
+                raise
+            time.sleep(CONTAINER_REMOVE_RETRY_SECONDS)
+
+
 def cleanup_stack() -> None:
     """テストが残した環境と本番環境のコンテナ、ネットワーク、保存領域を消し、基盤のデータを空にする。
 
@@ -184,7 +205,7 @@ def cleanup_stack() -> None:
         for container in client.containers.list(all=True, filters={"name": prefix})
         if container.name.startswith(prefix)
     ]
-    run_in_parallel(lambda container: container.remove(force=True, v=True), containers)
+    run_in_parallel(remove_container, containers)
     after_containers = time.monotonic()
     applab = stack_container("applab")
     samba = stack_container("samba")
