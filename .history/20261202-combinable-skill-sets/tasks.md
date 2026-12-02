@@ -62,7 +62,7 @@ issue: GitHub #9（ブランチ `issue-9-combinable-skill-sets`）
 
 ## 4. 監視とメール、自動で前の版に戻す、本番の .env と上限のテストを短い待ち時間に合わせる
 
-- 内容: `e2e/conftest.py` の基準の設定に、mock モードだけ `monitor_interval_seconds: 6`、`notification_retry_wait_seconds: 6`、`startup_wait_unit_seconds: 30` を書く（real モードでは書かない）。`e2e/test_monitoring_and_email.py` の手順の待ち時間を「要件の時間 × 設定の監視の間隔 ÷ 60」にする。`e2e/test_production.py` の自動で前の版に戻すテストと本番の .env と上限のテストの「2 分待って」を「2 × 設定の起動を待つ時間の単位」秒にする（変更設計書 8-2 の 3 つの [追加] のシナリオ）。
+- 内容: `e2e/conftest.py` の基準の設定に、mock モードだけ `monitor_interval_seconds: 6`、`notification_retry_wait_seconds: 6`、`startup_wait_unit_seconds: 30` を書く（real モードでは書かない）。`e2e/test_monitoring_and_email.py` の手順の待ち時間を「要件の時間 × 設定の監視の間隔 ÷ 60」にし、本番環境の操作（再起動など）のあとの手順では、操作が終わる（状態が「動作中」か「起動しなかった」。上限 600 秒）のを待ってから数える。`e2e/test_production.py` の自動で前の版に戻すテストと本番の .env と上限のテストの「2 分待って」は、リリースと自動で前の版に戻す操作が終わるまで、600 秒を上限に待つ（変更設計書 8-2 の 3 つの [追加] のシナリオ。2026-12-02 に `docs/proposals.md` の 1 を依頼者が承認して直した）。
 - 実装する設計 ID: `DS-TS-MONITORING-AND-EMAIL-WITH-MOCK-INTERVALS-E2E`, `DS-TS-AUTO-ROLLBACK-WITH-WAIT-UNIT-E2E`, `DS-TS-PRODUCTION-DOTENV-AND-LIMITS-WITH-WAIT-UNIT-E2E`
 - 完了条件: 直した 3 本のテスト関数を、それぞれ mock モードで単独で 3 回続けて実行して、3 回とも通る。監視とメールのテストの 1 回の時間を報告する（前回の決まった待ち 1200 秒が約 120 秒になる見込み）。
 - 検証の手順: E2E（mock モード、1 本だけ）のコマンドで、3 本を 1 本ずつ 3 回実行する。
