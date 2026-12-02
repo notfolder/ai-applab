@@ -1,7 +1,8 @@
 """環境の資源の用意と片付け。
 
 環境 1 つ分の Docker の資源（フォルダ、ネットワーク、コンテナ）と、作業フォルダの中身（リポジトリの clone）と、
-claudecodeui の初期設定（利用者の登録、作業フォルダのプロジェクトの登録、最初の会話）を作り、消す。
+セットのスキルと共通のスキルの配置と、claudecodeui の初期設定（利用者の登録、作業フォルダのプロジェクトの登録）を
+作り、消す。
 """
 
 import json
@@ -14,7 +15,6 @@ from typing import Any, Callable, Optional, Sequence
 
 from claudecodeui_client import ClaudecodeuiClient, ClaudecodeuiError
 from docker_client import ContainerSpec, DockerClient, DockerError
-from git_repository_client import GitError
 from nas_volume_client import NasError, NasVolumeClient
 from sqlalchemy import update
 from sqlalchemy.orm import Session, sessionmaker
@@ -22,23 +22,19 @@ from sqlalchemy.orm import Session, sessionmaker
 from applab.config import ENVIRONMENT_UI_PORT, ENVIRONMENT_UID, INTERNAL_ALIAS, RELAY_PORT, Settings
 from applab.database import session_scope
 from applab.errors import DomainError
-from applab.models import ConnectionSettings, Environment
+from applab.models import ConnectionSettings, Environment, EnvironmentSkillSet
 from applab.services.app_folder import APP_FOLDER_NAME, WORKTREES_FOLDER_NAME, AppFolder
 from applab.services.connection_settings import read_git_connection
 from applab.services.git_remote import build_git_token_environment, describe_clone_failure
 from applab.services.nas_mount_specs import prepare_nas_mount_specs
 from applab.services.shares import ShareService
-from applab.services.skill_sets import SkillSetService, chown_tree
+from applab.services.skill_sets import SkillSetService, chown_tree, place_skill_for_agent_tools
 from applab.services.ui_language import DEFAULT_UI_LANGUAGE, normalize_ui_language
 
 logger = logging.getLogger("applab.provisioner")
 
-SET_FAILED = "セットを取得できませんでした"
 START_FAILED = "環境を起動できませんでした"
 UI_WAIT_SECONDS = 120
-FIRST_CONVERSATION_SECONDS = 120
-FIRST_CONVERSATION_ATTEMPTS = 3
-FIRST_CONVERSATION_RETRY_WAIT = 5
 STOP_WAIT_SECONDS = 20
 DOCKER_STATUS_FILE = "/run/applab/docker-status"
 UNSAVED_CHECK_COMMAND = "applab-check-unsaved"
@@ -133,17 +129,19 @@ class EnvironmentProvisioner:
         obsolete_volumes: Sequence[str] = (),
         ui_language: str = DEFAULT_UI_LANGUAGE,
         repository_url: str = "",
+        set_names: Sequence[str] = (),
     ) -> None:
         """環境の用意を実行する（作成、再開、作り直しに共通）。
 
-        終わったら状態を稼働中にする。セットの取得、コンテナの起動、claudecodeui の起動、リポジトリの clone に
-        失敗したら、状態をエラーにして理由を記録する。NAS、入れ子の Docker、最初の会話、プロジェクトの登録の
-        失敗は警告にとどめる。初回の作成では、作業フォルダと worktree のフォルダを作り、リポジトリの URL が
-        あれば claudecodeui の起動を待ったあとに作業フォルダへ clone する。claudecodeui に利用者を登録したあと、
-        画面の言語を書き込み（失敗しても動作ログに出すだけで続ける）、作業フォルダをプロジェクトとして登録し、
-        最初の会話を作業フォルダで始める。会話の識別子が返ったら、終わりの書き込みで環境の行に記録する
-        （再開と作り直しでは、最初の会話の識別子と開いたかの記録を書き換えない）。持ち主の接続設定の Git の
-        値は、接続設定の Git の値の読み取りで決めてから、コンテナの指定とリポジトリの clone に渡す。
+        終わったら状態を稼働中にする。セットの取得、セットのリポジトリの形の検査、スキルの名前の重複の検査、
+        コンテナの起動、claudecodeui の起動、リポジトリの clone に失敗したら、状態をエラーにして理由を記録する。
+        NAS、入れ子の Docker、プロジェクトの登録の失敗は警告にとどめる。初回の作成では、作業フォルダと
+        worktree のフォルダを作り、選んだセットがあれば、セットの処理に取得と検査と配置を頼み、取り込んだ版を
+        環境に入れたセットの行に書く。コンテナを作るたびに、共通のスキルをスキルの置き方で置き直す。
+        リポジトリの URL があれば claudecodeui の起動を待ったあとに作業フォルダへ clone する。claudecodeui に
+        利用者を登録したあと、画面の言語を書き込み（失敗しても動作ログに出すだけで続ける）、作業フォルダを
+        プロジェクトとして登録する。会話は始めない。持ち主の接続設定の Git の値は、接続設定の Git の値の
+        読み取りで決めてから、コンテナの指定とリポジトリの clone に渡す。
 
         Args:
             environment_id: 環境の番号。
@@ -152,9 +150,10 @@ class EnvironmentProvisioner:
             ui_language: 環境の画面の言語（claudecodeui の言語の値）。初回の作成でだけ使う。
             repository_url: 作業フォルダへ clone するリポジトリの URL（検査済み）。空なら clone しない。
                 初回の作成でだけ使う。
+            set_names: 選んだセットの名前の一覧（設定ファイルの順）。初回の作成でだけ使う。
         """
         try:
-            warnings = self._provision(environment_id, first, obsolete_volumes, ui_language, repository_url)
+            warnings = self._provision(environment_id, first, obsolete_volumes, ui_language, repository_url, set_names)
         except DomainError as error:
             logger.error(
                 "環境 %d の用意に失敗しました: %s（手順: %s、原因: %s）",
@@ -179,6 +178,7 @@ class EnvironmentProvisioner:
         obsolete_volumes: Sequence[str],
         ui_language: str,
         repository_url: str,
+        set_names: Sequence[str],
     ) -> dict[str, Any]:
         settings = self._settings
         with session_scope(self._sessions) as db:
@@ -187,9 +187,7 @@ class EnvironmentProvisioner:
                 raise _failure(START_FAILED, "環境の読み込み")
             owner_username = environment.owner.username
             environment_name = environment.name
-            set_name = environment.set_name
             subnet_index = environment.subnet_index
-            had_first_warning = environment.warning_first_conversation
             connection = db.get(ConnectionSettings, environment.owner_id)
             connection_values: dict[str, Any] = (
                 {column.name: getattr(connection, column.name) for column in ConnectionSettings.__table__.columns}
@@ -215,22 +213,18 @@ class EnvironmentProvisioner:
         network = settings.environment_network(environment_id)
         home_dir = os.path.join(self.state_dir(environment_id), "home")
         docker_dir = os.path.join(self.state_dir(environment_id), "docker")
-        first_prompt: Optional[str] = None
 
         if first:
             self.prepare_app_folders(environment_id)
             for path in (home_dir, docker_dir):
                 os.makedirs(path, exist_ok=True)
             chown_tree(home_dir)
-            if set_name:
-                entry = settings.find_skill_set(set_name)
-                if entry is None:
-                    raise _failure(SET_FAILED, "セットの定義の確認")
+            if set_names:
                 try:
-                    version, first_prompt = self._skill_sets.apply_skill_set(entry, home_dir)
-                except (GitError, OSError) as error:
-                    raise _failure(SET_FAILED, "セットの取得と配置") from error
-                self._update(environment_id, set_version=version)
+                    versions = self._skill_sets.apply_skill_sets(set_names, home_dir, self.common_skill_names())
+                except OSError as error:
+                    raise _failure(START_FAILED, "セットのスキルの配置") from error
+                self._record_set_versions(environment_id, versions)
             try:
                 self._docker.create_network(network, settings.subnet_for(subnet_index))
                 self.connect_core(environment_id)
@@ -276,10 +270,8 @@ class EnvironmentProvisioner:
         if nas_failed:
             logger.error("環境 %d の NAS に接続できませんでした", environment_id)
 
-        first_conversation_failed = had_first_warning
         warnings: dict[str, Any] = {}
         if first:
-            first_conversation_failed = False
             if repository_url:
                 self.clone_repository(environment_id, environment_name, repository_url, connection_values)
             password = secrets.token_urlsafe(24)
@@ -294,30 +286,37 @@ class EnvironmentProvisioner:
                 raise _failure(START_FAILED, "claudecodeui への利用者の登録") from error
             self.write_ui_language(environment_id, client, token, ui_language)
             warnings["warning_project"] = not self.register_project(environment_id, environment_name, client, token)
-            if first_prompt:
-                try:
-                    model = connection_values.get("ai_model") if connection_values.get("ai_mode") == "endpoint" else None
-                    session_id = self.start_first_conversation(
-                        client,
-                        token,
-                        first_prompt,
-                        model=model or None,
-                        project_path=self._app_folder.app_dir(environment_name),
-                    )
-                    if session_id:
-                        warnings["first_conversation_id"] = session_id
-                except ClaudecodeuiError as error:
-                    logger.error("環境 %d の最初の会話を開始できませんでした: %s", environment_id, type(error).__name__)
-                    first_conversation_failed = True
 
         warnings.update(
             {
-                "warning_first_conversation": first_conversation_failed,
                 "warning_nas": nas_failed,
                 "warning_docker": docker_failed,
             }
         )
         return warnings
+
+    def _record_set_versions(self, environment_id: int, versions: dict[str, str]) -> None:
+        """環境に入れたセットの行の版を、セットごとに取り込んだコミットの識別子に書き換える（1 つのトランザクション）。"""
+        try:
+            with session_scope(self._sessions) as db:
+                for set_name, version in versions.items():
+                    db.execute(
+                        update(EnvironmentSkillSet)
+                        .where(
+                            EnvironmentSkillSet.environment_id == environment_id,
+                            EnvironmentSkillSet.set_name == set_name,
+                        )
+                        .values(set_version=version)
+                    )
+        except Exception as error:
+            raise _failure(START_FAILED, "取り込んだセットの版の記録") from error
+
+    def common_skill_names(self) -> list[str]:
+        """基盤のイメージに入っている共通のスキルの名前（共通のスキルのフォルダの中のフォルダの名前）を返す。"""
+        source = self._settings.common_skills_dir
+        if not os.path.isdir(source):
+            return []
+        return sorted(name for name in os.listdir(source) if os.path.isdir(os.path.join(source, name)))
 
     def prepare_app_folders(self, environment_id: int) -> None:
         """作業フォルダの保存領域に、その環境の作業フォルダと worktree のフォルダを作る。
@@ -471,17 +470,22 @@ class EnvironmentProvisioner:
         self._docker.connect_network(network, self._settings.container_name("applab"), aliases=[INTERNAL_ALIAS])
 
     def _place_common_skills(self, home_dir: str) -> None:
-        """基盤のイメージに入っている共通のスキルを、環境の利用者の設定フォルダへ複製する。"""
+        """基盤のイメージに入っている共通のスキルを、スキルの置き方で、環境の利用者の ``~/.agents/skills/`` に置き、
+        ``~/.claude/skills/`` からリンクする。置き換えるのは共通のスキルと同じ名前のものだけ。"""
         source = self._settings.common_skills_dir
-        target = os.path.join(home_dir, ".claude", "skills")
-        os.makedirs(target, exist_ok=True)
-        if os.path.isdir(source):
-            shutil.copytree(source, target, dirs_exist_ok=True)
-        chown_tree(os.path.join(home_dir, ".claude"))
+        for name in self.common_skill_names():
+            place_skill_for_agent_tools(os.path.join(source, name), name, home_dir)
 
     def _write_permission_default(self, home_dir: str) -> None:
-        """利用者の設定の、権限の扱いの既定だけを書き換える。セットが置いたフックの設定は残す。"""
-        path = os.path.join(home_dir, ".claude", "settings.json")
+        """利用者の Claude Code の設定の、権限の扱いの既定だけを書き換える。ほかの項目は残す。"""
+        claude_dir = os.path.join(home_dir, ".claude")
+        if not os.path.isdir(claude_dir):
+            os.makedirs(claude_dir, exist_ok=True)
+            try:
+                os.chown(claude_dir, ENVIRONMENT_UID, ENVIRONMENT_UID)
+            except PermissionError:
+                pass
+        path = os.path.join(claude_dir, "settings.json")
         content: dict[str, Any] = {}
         if os.path.isfile(path):
             try:
@@ -516,7 +520,9 @@ class EnvironmentProvisioner:
         特権を与え、サーバーの Docker のソケットは渡さない。保存領域は、その環境のフォルダだけをマウントする
         （作業フォルダの保存領域の ``環境の番号/app`` を ``/workspace/<環境の名前>`` に、``環境の番号/worktrees`` を
         ``/workspace/<環境の名前>-worktrees`` に）。NAS の部署共通アカウントは渡さない。作業フォルダの場所
-        （``APPLAB_APP_DIR``）と、本番の調査の中継の URL（``APPLAB_RELAY_URL``）を渡す。
+        （``APPLAB_APP_DIR``）と、本番の調査の中継の URL（``APPLAB_RELAY_URL``）を渡す。AI の接続方式が
+        「接続先を指定」のときは、AI の接続先に加えて ``CLAUDE_CODE_AUTO_MODE_SERVER=0`` を渡し、自動モードの判定に
+        Claude Code 自身の判定を使わせる。
 
         Args:
             environment_id: 環境の番号。
@@ -547,6 +553,7 @@ class EnvironmentProvisioner:
             environment["ANTHROPIC_BASE_URL"] = connection.get("ai_base_url") or ""
             environment["ANTHROPIC_AUTH_TOKEN"] = connection.get("ai_key") or ""
             environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+            environment["CLAUDE_CODE_AUTO_MODE_SERVER"] = "0"
             if connection.get("ai_model"):
                 environment["ANTHROPIC_MODEL"] = connection["ai_model"]
         if connection.get("git_kind"):
@@ -602,44 +609,6 @@ class EnvironmentProvisioner:
         except DockerError:
             return False
         return result.exit_code == 0 and result.output.strip() == "ok"
-
-    def start_first_conversation(
-        self,
-        client: ClaudecodeuiClient,
-        token: str,
-        prompt: str,
-        model: Optional[str] = None,
-        *,
-        project_path: str,
-    ) -> str:
-        """API キーを作り、計画だけの扱いで、作業フォルダで最初の会話を始める。
-        失敗したら、最長 120 秒の範囲で 3 回まで試す。
-
-        Args:
-            client: 環境の中の claudecodeui の連携ライブラリ。
-            token: 画面のトークン。
-            prompt: 最初の指示文。
-            model: 接続設定のモデルの名前。あれば、そのモデルで会話を始める。
-            project_path: 会話を始める作業フォルダの場所（``/workspace/<環境の名前>``）。
-
-        Returns:
-            会話の識別子。
-        """
-        deadline = self._clock() + FIRST_CONVERSATION_SECONDS
-        attempt = 0
-        while True:
-            attempt += 1
-            remaining = max(1.0, deadline - self._clock())
-            try:
-                api_key = client.create_api_key(token, "applab-first-conversation")
-                return client.start_conversation(
-                    api_key, project_path, prompt, permission_mode="plan", timeout=remaining, model=model
-                )
-            except ClaudecodeuiError:
-                # 起動した直後の claudecodeui は、会話の開始に一度失敗することがある。時間の範囲の中でやり直す
-                if attempt >= FIRST_CONVERSATION_ATTEMPTS or self._clock() + FIRST_CONVERSATION_RETRY_WAIT >= deadline:
-                    raise
-            self._sleep(FIRST_CONVERSATION_RETRY_WAIT)
 
     # ---- 停止、起動、確認、片付け ----
 

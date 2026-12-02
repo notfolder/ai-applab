@@ -13,7 +13,7 @@
 | `DS-MD-USER-SERVICE` | `src/applab/services/users.py` | 利用者の処理 |
 | `DS-MD-CONNECTION-SETTINGS-SERVICE` | `src/applab/services/connection_settings.py` | 接続設定の処理と、接続設定の Git の値の読み取り |
 | `DS-MD-ENVIRONMENT-SERVICE` | `src/applab/services/environments.py` | 環境の状態と操作（環境に入れたセットの行の作成と削除、一覧のセットの名前と新しい版の印を含む） |
-| `DS-MD-ENVIRONMENT-PROVISIONER` | `src/applab/services/provisioner.py` | 環境の資源の用意と片付け、作業フォルダの用意と clone、プロジェクトの登録、最初の会話の識別子の記録 |
+| `DS-MD-ENVIRONMENT-PROVISIONER` | `src/applab/services/provisioner.py` | 環境の資源の用意と片付け、作業フォルダの用意と clone、セットのスキルと共通のスキルの配置、プロジェクトの登録 |
 | `DS-MD-SKILL-SET-SERVICE` | `src/applab/services/skill_sets.py` | セットの処理（選び方の検査、取得、形と名前の重複の検査、スキルの置き方、新しい版の確認、名前の並べ方） |
 | `DS-MD-SETTINGS-COMMAND-SERVICE` | `src/applab/services/settings_command.py` | 環境の中のコマンドからの依頼の処理 |
 | `DS-MD-UI-LANGUAGE` | `src/applab/services/ui_language.py` | 環境の画面の言語の決め方 |
@@ -94,14 +94,13 @@
 | `DS-FN-LOAD-OWNED-ENVIRONMENT` | `src/applab/services/environments.py::EnvironmentService.load_owned_environment` | 関数 |
 | `DS-FN-RECONCILE-ON-STARTUP` | `src/applab/services/environments.py::EnvironmentService.reconcile_on_startup` | 関数 |
 | `DS-FN-STOP-ENVIRONMENTS-OF-USER` | `src/applab/services/environments.py::EnvironmentService.stop_environments_of_user` | 関数 |
-| `DS-FN-RUN-PROVISIONING-WITH-FIRST-CONVERSATION-RECORD` | `src/applab/services/provisioner.py::EnvironmentProvisioner.run_provisioning` | 関数 |
+| `DS-FN-RUN-PROVISIONING-WITH-COMBINED-SETS` | `src/applab/services/provisioner.py::EnvironmentProvisioner.run_provisioning` | 関数 |
 | `DS-FN-PREPARE-APP-FOLDERS` | `src/applab/services/provisioner.py::EnvironmentProvisioner.prepare_app_folders` | 関数 |
 | `DS-FN-CLONE-REPOSITORY-INTO-APP-FOLDER` | `src/applab/services/provisioner.py::EnvironmentProvisioner.clone_repository` | 関数 |
 | `DS-FN-REGISTER-APP-FOLDER-PROJECT` | `src/applab/services/provisioner.py::EnvironmentProvisioner.register_project` | 関数 |
 | `DS-FN-WRITE-UI-LANGUAGE` | `src/applab/services/provisioner.py::EnvironmentProvisioner.write_ui_language` | 関数 |
 | `DS-FN-READ-UI-LANGUAGE` | `src/applab/services/provisioner.py::EnvironmentProvisioner.read_ui_language` | 関数 |
-| `DS-FN-BUILD-CONTAINER-SPEC-WITH-APP-FOLDER` | `src/applab/services/provisioner.py::EnvironmentProvisioner.build_container_spec` | 関数 |
-| `DS-FN-START-FIRST-CONVERSATION-IN-APP-FOLDER` | `src/applab/services/provisioner.py::EnvironmentProvisioner.start_first_conversation` | 関数 |
+| `DS-FN-BUILD-CONTAINER-SPEC-WITH-AUTO-MODE-JUDGMENT` | `src/applab/services/provisioner.py::EnvironmentProvisioner.build_container_spec` | 関数 |
 | `DS-FN-CHECK-UNSAVED-CHANGES-WITH-WORKTREES` | `src/applab/services/provisioner.py::EnvironmentProvisioner.check_unsaved_changes` | 関数 |
 | `DS-FN-APPLY-SKILL-SETS-TO-AGENT-SKILLS` | `src/applab/services/skill_sets.py::SkillSetService.apply_skill_sets` | 関数 |
 | `DS-FN-VALIDATE-SKILL-SET-REPOSITORY` | `src/applab/services/skill_sets.py::validate_skill_set_repository` | 関数 |

@@ -55,9 +55,9 @@ class GitRunner:
             return SimpleNamespace(returncode=128, stdout="", stderr=f"fatal: could not read {SET_TOKEN} {header}")
         if args[1] == "clone":
             destination = args[-1]
-            os.makedirs(os.path.join(destination, "workspace"))
-            with open(os.path.join(destination, "first-prompt.md"), "w", encoding="utf-8") as handle:
-                handle.write("要件を聞き取ってください")
+            os.makedirs(os.path.join(destination, "skills", "demo"))
+            with open(os.path.join(destination, "skills", "demo", "SKILL.md"), "w", encoding="utf-8") as handle:
+                handle.write("デモのスキル")
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         if "rev-parse" in args:
             return SimpleNamespace(returncode=0, stdout=COMMIT + "\n", stderr="")
@@ -145,7 +145,7 @@ def scenario(world):
     """秘密の値を使う操作を一通り実行する。使った秘密の値を返す。"""
     services, docker, ui = world.services, world.docker, world.ui
     secrets = {ADMIN_PASSWORD, USER_PASSWORD, NEW_PASSWORD, RESET_PASSWORD, AI_KEY, GIT_TOKEN, SET_TOKEN, NAS_PASSWORD}
-    secrets |= {ui.ui_token, ui.api_key}
+    secrets |= {ui.ui_token}
 
     # ログイン（成功と失敗）、利用者の登録、パスワードの変更と再設定
     admin = login(world, ADMIN_USERNAME, ADMIN_PASSWORD)
@@ -180,11 +180,11 @@ def scenario(world):
 
     # セットの最新の版の確認の失敗（結果は 10 分間覚えているので、最初の確認を失敗させる）
     world.runner.fail = True
-    assert services.skill_sets.check_set_update(SET_NAME, "d" * 40) is False
+    assert services.skill_sets.check_set_updates_of_environment([(SET_NAME, "d" * 40)]) is False
     world.runner.fail = False
 
-    # 環境の作成（セットのアクセストークン、claudecodeui のパスワードと API キー、最初の会話）
-    created = taro.post("/api/environments", json={"name": "dev-env", "set_name": SET_NAME})
+    # 環境の作成（セットのアクセストークン、claudecodeui のパスワード）
+    created = taro.post("/api/environments", json={"name": "dev-env", "set_names": [SET_NAME]})
     assert created.status_code == 200
     environment_id = created.json()["id"]
     detail = taro.get(f"/api/environments/{environment_id}").json()
@@ -219,7 +219,7 @@ def scenario(world):
     assert taro.get("/gate/env-enter", headers=screen).status_code == 502
     del ui.errors["login"]
 
-    # 失敗の分岐: NAS、入れ子の Docker、最初の会話、セットの取得、SMB サーバー、コンテナ、削除
+    # 失敗の分岐: NAS、入れ子の Docker、セットの取得、SMB サーバー、コンテナ、削除
     world.nas_api.fail = True
     docker.docker_status = "failed"
     assert anonymous.post("/internal/nas-mounts", json={"nas_path": "more", "target_path": "/mnt/nas/more"}, headers=headers).status_code == 200
@@ -227,11 +227,10 @@ def scenario(world):
     assert anonymous.request("DELETE", "/internal/nas-mounts", params={"target_path": "/mnt/nas/more"}, headers=headers).status_code == 200
     world.nas_api.fail = False
 
-    ui.errors["start_conversation"] = ClaudecodeuiError(f"時間切れ {ui.api_key}")
-    second = taro.post("/api/environments", json={"name": "second-env", "set_name": SET_NAME}).json()
+    second = taro.post("/api/environments", json={"name": "second-env", "set_names": [SET_NAME]}).json()
     secrets |= {_row(world, second["id"])["internal_token"], _row(world, second["id"])["ui_password"]}
     world.runner.fail = True
-    third = taro.post("/api/environments", json={"name": "third-env", "set_name": SET_NAME}).json()
+    third = taro.post("/api/environments", json={"name": "third-env", "set_names": [SET_NAME]}).json()
     assert _row(world, third["id"])["state"] == "error"
     world.runner.fail = False
 
@@ -302,7 +301,6 @@ def test_失敗の分岐はエラーログに出て_権限の無い操作は動�
         "セットを取得できませんでした",
         "入れ子の Docker を起動できませんでした",
         "NAS に接続できませんでした",
-        "最初の会話を開始できませんでした",
         "SMB サーバーの操作に失敗しました",
         "環境を起動できませんでした",
         "削除できませんでした",

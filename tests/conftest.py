@@ -474,7 +474,6 @@ class FakeClaudecodeui:
 
     def __init__(self) -> None:
         self.urls: list[str] = []
-        self.models: list[Any] = []
         self.calls: list[tuple[Any, ...]] = []
         self.users_by_url: dict[str, dict[str, str]] = {}
         self.preferences_by_url: dict[str, dict[str, Any]] = {}
@@ -482,8 +481,6 @@ class FakeClaudecodeui:
         self.down_times = 0
         self.errors: dict[str, Exception] = {}
         self.ui_token = "ui-screen-token-3344"
-        self.api_key = "ck_api_key_secret_9911"
-        self.session_id = "session-0001"
 
     def __call__(self, url: str) -> "FakeClaudecodeui":
         self.urls.append(url)
@@ -523,10 +520,6 @@ class FakeClaudecodeui:
             raise ClaudecodeuiError("claudecodeui がエラーを返しました（401）")
         return self.ui_token
 
-    def create_api_key(self, token: str, key_name: str) -> str:
-        self._enter("create_api_key", token, key_name)
-        return self.api_key
-
     def complete_onboarding(self, token: str) -> None:
         self._enter("complete_onboarding", token)
 
@@ -546,19 +539,6 @@ class FakeClaudecodeui:
     def update_user_preferences(self, token: str, changes: dict[str, Any]) -> None:
         self._enter("update_user_preferences", token, changes)
         self.preferences.update(changes)
-
-    def start_conversation(
-        self,
-        api_key: str,
-        project_path: str,
-        message: str,
-        permission_mode: str = "plan",
-        timeout: float = 120.0,
-        model: Any = None,
-    ) -> str:
-        self.models.append(model)
-        self._enter("start_conversation", api_key, project_path, message, permission_mode, timeout)
-        return self.session_id
 
 
 def make_settings(tmp_path: Any, **overrides: Any) -> Settings:
