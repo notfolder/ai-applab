@@ -213,8 +213,8 @@
 | `DS-IF-SETTINGS-COMMAND-WITH-SKILL-SETS` | `environment/tools/applab.py::main` | 環境の中のコマンド |
 | `DS-IF-SETTINGS-COMMAND-WITH-SKILL-SETS` | `environment/tools/applab.py::call_platform` | 環境の中のコマンド専用の API の呼び出し |
 | `DS-IF-LOGIN-SCREEN` | `frontend/src/views/LoginView.vue::LoginView` | 画面 |
-| `DS-IF-ENVIRONMENT-LIST-SCREEN-WITH-PRODUCTION` | `frontend/src/views/EnvironmentListView.vue::EnvironmentListView` | 画面 |
-| `DS-IF-ENVIRONMENT-CREATE-SCREEN-WITH-REPOSITORY` | `frontend/src/views/EnvironmentCreateView.vue::EnvironmentCreateView` | 画面 |
+| `DS-IF-ENVIRONMENT-LIST-SCREEN-WITH-COMBINED-SETS` | `frontend/src/views/EnvironmentListView.vue::EnvironmentListView` | 画面 |
+| `DS-IF-ENVIRONMENT-CREATE-SCREEN-WITH-SET-CHECKBOXES` | `frontend/src/views/EnvironmentCreateView.vue::EnvironmentCreateView` | 画面 |
 | `DS-IF-ENVIRONMENT-DETAIL-SCREEN-WITH-PROJECT-WARNING` | `frontend/src/views/EnvironmentDetailView.vue::EnvironmentDetailView` | 画面 |
 | `DS-IF-PERSONAL-SETTINGS-SCREEN-WITH-OPTIONAL-GIT-TOKEN` | `frontend/src/views/PersonalSettingsView.vue::PersonalSettingsView` | 画面 |
 | `DS-IF-USER-ADMIN-SCREEN-WITH-OWNER-TRANSFER` | `frontend/src/views/UserAdminView.vue::UserAdminView` | 画面 |

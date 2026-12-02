@@ -32,7 +32,8 @@ export interface EnvironmentSummary {
   id: number
   owner: string
   name: string
-  set_name: string | null
+  /** 環境に入れたセットの名前（表示の順）。セットを選ばない環境は空 */
+  set_names: string[]
   state: EnvironmentState | string
   error_message: string | null
   busy: boolean
@@ -161,6 +162,8 @@ export interface ProductionDetail {
 export interface SkillSet {
   name: string
   description: string
+  /** グループの名前。無ければ空 */
+  group: string
 }
 
 /** セットの一覧と、作れる環境の残りの数。 */
@@ -414,11 +417,15 @@ export function listEnvironments(): Promise<EnvironmentSummary[]> {
   return request<EnvironmentSummary[]>('GET', '/api/environments')
 }
 
-/** 環境の作成を頼む。セットを選ばないときは `setName` を空にする。 */
-export function createEnvironment(name: string, setName: string, repositoryUrl = ''): Promise<EnvironmentSummary> {
+/** 環境の作成を頼む。`setNames` は選んだセットの名前（一覧の順）。セットを選ばないときは空にする。 */
+export function createEnvironment(
+  name: string,
+  setNames: string[],
+  repositoryUrl = '',
+): Promise<EnvironmentSummary> {
   return request<EnvironmentSummary>('POST', '/api/environments', {
     name,
-    set_name: setName || null,
+    set_names: setNames,
     repository_url: repositoryUrl,
   })
 }
