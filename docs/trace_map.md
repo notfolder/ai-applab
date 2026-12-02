@@ -138,9 +138,7 @@
 | `DS-IF-CCUI-GET-AUTH-STATUS` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.get_auth_status` | 連携ライブラリの操作 |
 | `DS-IF-CCUI-REGISTER-USER` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.register_user` | 連携ライブラリの操作 |
 | `DS-IF-CCUI-LOGIN` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.login` | 連携ライブラリの操作 |
-| `DS-IF-CCUI-CREATE-API-KEY` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.create_api_key` | 連携ライブラリの操作 |
 | `DS-IF-CCUI-COMPLETE-ONBOARDING` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.complete_onboarding` | 連携ライブラリの操作 |
-| `DS-IF-CCUI-START-CONVERSATION` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.start_conversation` | 連携ライブラリの操作 |
 | `DS-IF-CCUI-GET-USER-PREFERENCES` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.get_user_preferences` | 連携ライブラリの操作 |
 | `DS-IF-CCUI-UPDATE-USER-PREFERENCES` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.update_user_preferences` | 連携ライブラリの操作 |
 | `DS-IF-CCUI-CREATE-PROJECT` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.create_project` | 連携ライブラリの操作 |
@@ -418,6 +416,5 @@
 | `DS-FN-VALIDATE-GIT-CONNECTION` | `src/applab/services/connection_settings.py::ConnectionSettingsService.validate_git_connection` | 関数 |
 | `DS-FN-READ-OPTIONAL-DOTENV-SECRET` | `environment/tools/applab_secrets.py::read_optional_dotenv_secret` | 関数 |
 | `DS-FN-PREPARE-ENVIRONMENT-ENTER-PAGE-TO-TOP` | `src/applab/services/gate.py::GateService.prepare_enter_page` | 関数 |
-| `DS-IF-CCUI-CONVERSATION-PAGE-PATH` | `external/claudecodeui/src/claudecodeui_client.py::ClaudecodeuiClient.conversation_page_path` | 連携ライブラリの関数（会話の画面の場所。通信しない） |
 | `DS-TS-GIT-SETTINGS-WITHOUT-TOKEN-E2E` | `e2e/test_settings_command.py::test_git_settings_without_token` | E2E テスト |
 | `DS-TS-OPEN-FIRST-CONVERSATION-E2E` | `e2e/test_environments.py::test_open_first_conversation` | E2E テスト |

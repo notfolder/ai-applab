@@ -1,7 +1,6 @@
 """claudecodeui の連携ライブラリ。環境の中の claudecodeui の API を 1 つずつメソッドにする薄い包み。"""
 
 from typing import Any, Optional
-from urllib.parse import quote
 
 import httpx
 
@@ -50,25 +49,6 @@ class ClaudecodeuiClient:
     def _bearer(token: str) -> dict[str, str]:
         return {"Authorization": f"Bearer {token}"}
 
-    @staticmethod
-    def conversation_page_path(session_id: str) -> str:
-        """会話の識別子から、その会話を表示する claudecodeui の画面の場所を返す。通信はしない。
-
-        識別子は URL のパスの部品として符号化する（英数字と ``-``、``_``、``.``、``~`` 以外を ``%XX`` にする）。
-
-        Args:
-            session_id: 会話の識別子（会話の開始の API が返した ``sessionId``）。
-
-        Returns:
-            画面の場所（``/session/<符号化した識別子>``）。
-
-        Raises:
-            ClaudecodeuiError: 識別子が空のとき。
-        """
-        if not session_id:
-            raise ClaudecodeuiError("会話の識別子がありません")
-        return "/session/" + quote(session_id, safe="")
-
     def get_auth_status(self) -> dict[str, Any]:
         """認証の状態を取得する。起動の完了の確認にも使う。
 
@@ -109,24 +89,6 @@ class ClaudecodeuiClient:
         if not isinstance(token, str) or not token:
             raise ClaudecodeuiError("claudecodeui の応答に画面のトークンがありません")
         return token
-
-    def create_api_key(self, token: str, key_name: str) -> str:
-        """API キーを作る。
-
-        Args:
-            token: 画面のトークン。
-            key_name: キーの名前。
-
-        Returns:
-            作った API キー。
-        """
-        body = self._request("POST", "/api/settings/api-keys", json={"keyName": key_name}, headers=self._bearer(token))
-        api_key = body.get("apiKey")
-        if isinstance(api_key, dict):
-            api_key = api_key.get("apiKey") or api_key.get("api_key") or api_key.get("key")
-        if not isinstance(api_key, str) or not api_key:
-            raise ClaudecodeuiError("claudecodeui の応答に API キーがありません")
-        return api_key
 
     def complete_onboarding(self, token: str) -> None:
         """初回の案内を完了済みにする。
@@ -189,46 +151,3 @@ class ClaudecodeuiClient:
         if body.get("success") is not True or not isinstance(project, dict):
             raise ClaudecodeuiError("claudecodeui がプロジェクトを登録しませんでした")
         return project
-
-    def start_conversation(
-        self,
-        api_key: str,
-        project_path: str,
-        message: str,
-        permission_mode: str = "plan",
-        timeout: float = 120.0,
-        model: Optional[str] = None,
-    ) -> str:
-        """会話を始める。応答は逐次で受けず、会話の識別子を受け取る。
-
-        Args:
-            api_key: claudecodeui の API キー。
-            project_path: 作業フォルダの場所。
-            message: 指示文。
-            permission_mode: 権限の扱い（既定は計画だけ）。
-            timeout: 応答を待つ秒数。
-            model: 使うモデルの名前。空なら claudecodeui の既定（接続先に無い名前のことがある）。
-
-        Returns:
-            会話の識別子。
-        """
-        payload: dict[str, Any] = {
-            "projectPath": project_path,
-            "message": message,
-            "provider": "claude",
-            "stream": False,
-            "permissionMode": permission_mode,
-        }
-        if model:
-            payload["model"] = model
-        body = self._request(
-            "POST",
-            "/api/agent",
-            json=payload,
-            headers={"x-api-key": api_key},
-            timeout=timeout,
-        )
-        session_id = body.get("sessionId")
-        if body.get("success") is False or not isinstance(session_id, str) or not session_id:
-            raise ClaudecodeuiError("claudecodeui が会話の識別子を返しませんでした")
-        return session_id
