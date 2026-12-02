@@ -394,39 +394,49 @@ class FakeDocker:
 
 
 class FakeGit:
-    """セットのリポジトリの連携ライブラリの代役。取得先のフォルダに、決めておいたファイルを書く。"""
+    """セットのリポジトリの連携ライブラリの代役。取得先のフォルダに、決めておいたファイルを書く。
+
+    ``files`` と ``version`` と ``latest`` と ``clone_error`` と ``ls_remote_error`` はどの URL にも使う既定。
+    ``repositories``、``versions``、``latest_by_url``、``clone_errors``、``ls_remote_errors`` に URL ごとの値を
+    入れると、その URL ではそちらを使う。
+    """
 
     def __init__(self) -> None:
         self.files: dict[str, str] = {
-            "claude/skills/demo/SKILL.md": "デモのスキル",
-            "claude/settings.json": '{"hooks": {"Stop": [{"command": "echo done"}]}, "permissions": {"allow": ["Read"]}}',
-            "workspace/README.md": "はじめに",
-            "first-prompt.md": "要件を聞き取ってください\n",
+            "skills/demo/SKILL.md": "デモのスキル",
+            "README.md": "セットの説明",
         }
         self.version = COMMIT_A
         self.latest = COMMIT_A
         self.clone_error: Optional[Exception] = None
         self.ls_remote_error: Optional[Exception] = None
+        self.repositories: dict[str, dict[str, str]] = {}
+        self.versions: dict[str, str] = {}
+        self.latest_by_url: dict[str, str] = {}
+        self.clone_errors: dict[str, Exception] = {}
+        self.ls_remote_errors: dict[str, Exception] = {}
         self.clone_calls: list[tuple[Any, ...]] = []
         self.ls_remote_calls: list[tuple[Any, ...]] = []
 
     def clone_shallow(self, url: str, branch: Optional[str], token: Optional[str], destination: str) -> str:
         self.clone_calls.append((url, branch, token, destination))
-        if self.clone_error is not None:
-            raise self.clone_error
-        for relative, content in self.files.items():
+        error = self.clone_errors.get(url) or self.clone_error
+        if error is not None:
+            raise error
+        os.makedirs(os.path.join(destination, ".git"), exist_ok=True)
+        for relative, content in self.repositories.get(url, self.files).items():
             path = os.path.join(destination, relative)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write(content)
-        os.makedirs(destination, exist_ok=True)
-        return self.version
+        return self.versions.get(url, self.version)
 
     def ls_remote(self, url: str, branch: Optional[str], token: Optional[str]) -> str:
         self.ls_remote_calls.append((url, branch, token))
-        if self.ls_remote_error is not None:
-            raise self.ls_remote_error
-        return self.latest
+        error = self.ls_remote_errors.get(url) or self.ls_remote_error
+        if error is not None:
+            raise error
+        return self.latest_by_url.get(url, self.latest)
 
 
 class FakeNas:

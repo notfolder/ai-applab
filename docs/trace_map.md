@@ -14,7 +14,7 @@
 | `DS-MD-CONNECTION-SETTINGS-SERVICE` | `src/applab/services/connection_settings.py` | 接続設定の処理と、接続設定の Git の値の読み取り |
 | `DS-MD-ENVIRONMENT-SERVICE` | `src/applab/services/environments.py` | 環境の状態と操作 |
 | `DS-MD-ENVIRONMENT-PROVISIONER` | `src/applab/services/provisioner.py` | 環境の資源の用意と片付け、作業フォルダの用意と clone、プロジェクトの登録、最初の会話の識別子の記録 |
-| `DS-MD-SKILL-SET-SERVICE` | `src/applab/services/skill_sets.py` | セットの処理 |
+| `DS-MD-SKILL-SET-SERVICE` | `src/applab/services/skill_sets.py` | セットの処理（選び方の検査、取得、形と名前の重複の検査、スキルの置き方、新しい版の確認、名前の並べ方） |
 | `DS-MD-SETTINGS-COMMAND-SERVICE` | `src/applab/services/settings_command.py` | 環境の中のコマンドからの依頼の処理 |
 | `DS-MD-UI-LANGUAGE` | `src/applab/services/ui_language.py` | 環境の画面の言語の決め方 |
 | `DS-MD-PUBLISHED-APP-SERVICE` | `src/applab/services/published_apps.py` | 公開アプリの処理 |
@@ -103,8 +103,12 @@
 | `DS-FN-BUILD-CONTAINER-SPEC-WITH-APP-FOLDER` | `src/applab/services/provisioner.py::EnvironmentProvisioner.build_container_spec` | 関数 |
 | `DS-FN-START-FIRST-CONVERSATION-IN-APP-FOLDER` | `src/applab/services/provisioner.py::EnvironmentProvisioner.start_first_conversation` | 関数 |
 | `DS-FN-CHECK-UNSAVED-CHANGES-WITH-WORKTREES` | `src/applab/services/provisioner.py::EnvironmentProvisioner.check_unsaved_changes` | 関数 |
-| `DS-FN-APPLY-SKILL-SET-TO-HOME` | `src/applab/services/skill_sets.py::SkillSetService.apply_skill_set` | 関数 |
-| `DS-SC-SKILL-SET-REPOSITORY-HOME-LAYOUT` | `src/applab/services/skill_sets.py::SkillSetService.apply_skill_set` | セットのリポジトリの中のファイルの置き方（`claude/` と `first-prompt.md` だけを読む） |
+| `DS-FN-APPLY-SKILL-SETS-TO-AGENT-SKILLS` | `src/applab/services/skill_sets.py::SkillSetService.apply_skill_sets` | 関数 |
+| `DS-FN-VALIDATE-SKILL-SET-REPOSITORY` | `src/applab/services/skill_sets.py::validate_skill_set_repository` | 関数 |
+| `DS-FN-FIND-DUPLICATE-SKILL-NAME` | `src/applab/services/skill_sets.py::find_duplicate_skill_name` | 関数 |
+| `DS-FN-PLACE-SKILL-FOR-AGENT-TOOLS` | `src/applab/services/skill_sets.py::place_skill_for_agent_tools` | 関数 |
+| `DS-SC-SKILL-SET-REPOSITORY-SKILLS-LAYOUT` | `src/applab/services/skill_sets.py::validate_skill_set_repository` | セットのリポジトリの中のファイルの置き方（直下の `skills/<スキル名>/` だけを読み、ほかは置かせない） |
+| `DS-SC-AGENT-SKILLS-HOME-LAYOUT` | `src/applab/services/skill_sets.py::place_skill_for_agent_tools` | 環境の中のスキルの置き場所（`~/.agents/skills/` に実体、`~/.claude/skills/` からリンク） |
 | `DS-FN-CHOOSE-UI-LANGUAGE` | `src/applab/services/ui_language.py::choose_ui_language` | 関数 |
 | `DS-FN-RESOLVE-COMMAND-CALLER` | `src/applab/services/settings_command.py::SettingsCommandService.resolve_command_caller` | 関数 |
 | `DS-FN-RESOLVE-TARGET-ENVIRONMENT` | `src/applab/services/settings_command.py::SettingsCommandService.resolve_target_environment` | 関数 |
@@ -112,7 +116,7 @@
 | `DS-FN-MERGE-CONNECTION-SETTINGS-WITH-OPTIONAL-TOKEN` | `src/applab/services/settings_command.py::SettingsCommandService.merge_connection_settings` | 関数 |
 | `DS-FN-READ-DOTENV-SECRETS-FROM-APP-FOLDER` | `environment/tools/applab_secrets.py::read_dotenv_secrets` | 関数 |
 | `DS-SC-DOTENV-SECRETS-IN-APP-FOLDER` | `environment/tools/applab_secrets.py::parse_dotenv` | 秘密を書く `.env` の形式と変数の名前 |
-| `DS-FN-CHECK-SET-UPDATE` | `src/applab/services/skill_sets.py::SkillSetService.check_set_update` | 関数 |
+| `DS-FN-CHECK-SET-UPDATES-OF-ENVIRONMENT` | `src/applab/services/skill_sets.py::SkillSetService.check_set_updates_of_environment` | 関数 |
 | `DS-FN-ALLOCATE-PUBLIC-PORT` | `src/applab/services/published_apps.py::PublishedAppService.allocate_public_port` | 関数 |
 | `DS-FN-VALIDATE-NAS-MOUNT` | `src/applab/services/nas_mounts.py::NasMountService.validate_nas_mount` | 関数 |
 | `DS-FN-DECIDE-APP-ACCESS-WITH-PRODUCTION` | `src/applab/services/gate.py::GateService.decide_app_access` | 関数 |
