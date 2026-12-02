@@ -26,8 +26,6 @@ PASSWORD = "password-1234"
 SETTINGS_FILE = "/work/config/settings.yaml"
 MOCK_AI_URL = os.environ.get("E2E_MOCK_AI_URL", "")
 MOCK_AI_KEY = "mock-ai-key-1234"
-MOCK_GIT = "http://mock-git:8000"
-REAL_SET_URL = os.environ.get("E2E_SET_REPOSITORY_URL", "")
 REAL_AI_URL = os.environ.get("E2E_AI_BASE_URL", "")
 REAL_AI_KEY = os.environ.get("E2E_AI_KEY", "") or "local"
 REAL_AI_MODEL = os.environ.get("E2E_AI_MODEL", "")
@@ -45,6 +43,35 @@ MOCK_INTERVALS = {
 }
 # 片付けと NAS の用意に使う使い捨てのコンテナのイメージ（基盤のイメージ。名前で指す）
 HELPER_IMAGE = f"{STACK}-applab"
+# テスト用のセット（設定ファイルの基準の設定に、この順で並べる）。リポジトリは E2E の Git サーバーに、テストの始めに作る。
+# files が None のセットはリポジトリを作らない（取得に失敗する）。token が真のセットはアクセストークンを求める
+TEST_SKILL_SETS: dict[str, dict[str, Any]] = {
+    "s1": {"repository": "public-set-s1", "description": "スキルを 2 つ持つセット",
+           "files": {"skills/s1-a/SKILL.md": "s1-a", "skills/s1-b/SKILL.md": "s1-b", "README.md": "s1 の説明"}},
+    "s2": {"repository": "public-set-s2", "description": "スキルを 1 つ持つセット",
+           "files": {"skills/s2-a/SKILL.md": "s2-a"}},
+    "t1": {"repository": "public-set-t1", "description": "新しい版の確認に使うセット",
+           "files": {"skills/t1-a/SKILL.md": "t1-a"}},
+    "t2": {"repository": "public-set-t2", "description": "新しい版を足すセット",
+           "files": {"skills/t2-a/SKILL.md": "t2-a"}},
+    "isdd": {"repository": "public-set-isdd", "description": "同じグループのセット", "group": "AI開発フロー",
+             "files": {"skills/isdd-a/SKILL.md": "isdd-a"}},
+    "ai-dlc": {"repository": "public-set-ai-dlc", "description": "同じグループのセット", "group": "AI開発フロー",
+               "files": {"skills/ai-dlc-a/SKILL.md": "ai-dlc-a"}},
+    "guide": {"repository": "public-set-guide", "description": "名前がぶつかるセット",
+              "files": {"skills/g-a/SKILL.md": "g-a"}},
+    "dup": {"repository": "public-set-dup", "description": "名前がぶつかるセット",
+            "files": {"skills/g-a/SKILL.md": "g-a（dup）"}},
+    "common-dup": {"repository": "public-set-common-dup", "description": "共通のスキルと同じ名前のスキルを持つセット",
+                   "files": {"skills/nas-mount/SKILL.md": "nas-mount（common-dup）"}},
+    "bad": {"repository": "public-set-bad", "description": "skills/ 以外のファイルを持つセット",
+            "files": {"skills/b-a/SKILL.md": "b-a", "CLAUDE.md": "置けないファイル"}},
+    "private-set": {"repository": "set-private", "description": "アクセストークンが要るセット", "token": True,
+                    "files": {"skills/p-a/SKILL.md": "p-a"}},
+    "broken": {"repository": "public-set-missing", "description": "取得できないセット", "files": None},
+}
+# 基盤から E2E の Git サーバーに届く URL（compose の中のサービス名）
+SET_GIT_URL = "http://app-git:8000/git"
 # E2E のアプリのリポジトリを置く Git サーバー（app-git）。環境の中からは host.docker.internal で届く
 APP_GIT_PORT = int(os.environ.get("E2E_APP_GIT_PORT", "18096"))
 APP_GIT_HOST = f"host.docker.internal:{APP_GIT_PORT}"
@@ -57,26 +84,25 @@ client = docker.from_env()
 
 # ---- 設定ファイルと基盤の起動し直し ----
 
+def skill_set_entry(name: str) -> dict[str, Any]:
+    """テスト用のセットの、設定ファイルのセットの定義（基盤からは compose の中のサービス名で届く URL）。"""
+    definition = TEST_SKILL_SETS[name]
+    entry: dict[str, Any] = {
+        "name": name,
+        "description": definition["description"],
+        "url": f"{SET_GIT_URL}/{definition['repository']}.git",
+    }
+    if definition.get("group"):
+        entry["group"] = definition["group"]
+    if definition.get("token"):
+        entry["token_env"] = "E2E_SET_TOKEN"
+    return entry
+
+
 def base_settings() -> dict[str, Any]:
-    """テストの基準の設定。mock モードでは模擬の Git サーバーのセットを使う。"""
-    if MODE == "mock":
-        sets = [
-            {"name": "with-prompt", "description": "最初の指示文を持つセット", "url": f"{MOCK_GIT}/with-prompt.git"},
-            {"name": "no-prompt", "description": "最初の指示文を持たないセット", "url": f"{MOCK_GIT}/no-prompt.git"},
-            {"name": "private-set", "description": "アクセストークンが要るセット", "url": f"{MOCK_GIT}/private.git",
-             "token_env": "E2E_SET_TOKEN"},
-            {"name": "broken", "description": "取得できないセット", "url": f"{MOCK_GIT}/missing.git"},
-        ]
-    else:
-        sets = [{"name": "broken", "description": "取得できないセット", "url": "http://127.0.0.1:9/missing.git"}]
-        if REAL_SET_URL:
-            sets = [
-                {"name": "with-prompt", "description": "最初の指示文を持つセット", "url": REAL_SET_URL},
-                {"name": "no-prompt", "description": "新しい版の確認に使うセット", "url": REAL_SET_URL},
-                *sets,
-            ]
+    """テストの基準の設定。両方のモードで、E2E の Git サーバーのテスト用のセットを表の順に並べる。"""
     settings: dict[str, Any] = {
-        "skill_sets": sets,
+        "skill_sets": [skill_set_entry(name) for name in TEST_SKILL_SETS],
         "announcements": [],
         "max_environments_per_user": 3,
         "environment_memory": "4g",
@@ -106,7 +132,7 @@ def write_settings(settings: dict[str, Any]) -> None:
 
 
 def stack_container(role: str) -> Any:
-    """基盤のコンテナ（caddy、applab、samba、mock-git）を返す。"""
+    """基盤のコンテナ（caddy、applab、samba）と、テスト用のサービスのコンテナ（app-git など）を返す。"""
     return client.containers.get(f"{STACK}-{role}")
 
 
@@ -217,8 +243,9 @@ def cleanup_stack() -> None:
 
 @pytest.fixture(scope="session", autouse=True)
 def stack() -> Iterator[None]:
-    """テストの始めと終わりに、前回と今回のテストが作ったものを消す。"""
+    """テストの始めと終わりに、前回と今回のテストが作ったものを消す。始めにテスト用のセットを作る。"""
     write_settings(base_settings())
+    create_test_skill_sets()
     timed_cleanup("始め")
     wait_platform()
     yield
@@ -322,10 +349,15 @@ def wait_state(api: Api, environment_id: int, state: str, timeout: float = CREAT
 
 
 def create_environment(
-    api: Api, name: str, set_name: Optional[str] = None, wait: bool = True, repository_url: Optional[str] = None
+    api: Api, name: str, set_names: Any = None, wait: bool = True, repository_url: Optional[str] = None
 ) -> dict[str, Any]:
-    """環境を作る。稼働中になるまで待つ。リポジトリの URL があれば、作業フォルダへ clone させる。"""
-    body: dict[str, Any] = {"name": name, "set_name": set_name}
+    """環境を作る。稼働中になるまで待つ。リポジトリの URL があれば、作業フォルダへ clone させる。
+
+    セットの名前は、名前の一覧か、1 つなら文字列で渡す。
+    """
+    if isinstance(set_names, str):
+        set_names = [set_names]
+    body: dict[str, Any] = {"name": name, "set_names": list(set_names or [])}
     if repository_url is not None:
         body["repository_url"] = repository_url
     response = api.post("/api/environments", body)
@@ -714,32 +746,57 @@ def run_on_nas(command: str) -> tuple[int, str]:
         volume.remove(force=True)
 
 
-# ---- セットのリポジトリ ----
+# ---- セットのリポジトリ（E2E の Git サーバーのテスト用のセット） ----
+
+def _files_script(files: dict[str, str]) -> str:
+    """ファイルの一覧を、作業コピーに書くシェルのコマンドにする（中身は base64 で渡す）。"""
+    commands = []
+    for relative, content in files.items():
+        encoded = base64.b64encode(content.encode("utf-8")).decode("ascii")
+        quoted = shlex.quote(relative)
+        commands.append(f"mkdir -p \"$(dirname {quoted})\" && printf %s {encoded} | base64 -d > {quoted}")
+    return " && ".join(commands)
+
+
+def create_test_skill_sets() -> None:
+    """E2E の Git サーバーに、テスト用のセットのリポジトリを作り直す（既定のブランチ main の bare のリポジトリ）。
+
+    E2E の Git サーバーのコンテナの中で、作業コピーに中身を書いてコミットし、bare のリポジトリに push する。
+    前回のテストが足した版は、作り直しで消える。
+    """
+    scripts = []
+    for definition in TEST_SKILL_SETS.values():
+        bare = f"/srv/git/{definition['repository']}.git"
+        scripts.append(f"rm -rf {bare}")
+        if definition["files"] is None:
+            continue
+        work = f"/tmp/e2e-set-{definition['repository']}"
+        scripts.append(
+            f"rm -rf {work} && git init -q --bare --initial-branch=main {bare} && mkdir -p {work} && cd {work}"
+            f" && git init -q --initial-branch=main && {_files_script(definition['files'])} && git add -A"
+            " && git -c user.name=e2e -c user.email=e2e@example.test commit -q -m 'E2E: テスト用のセット'"
+            f" && git push -q {bare} HEAD:main && cd / && rm -rf {work}"
+        )
+    result = stack_container("app-git").exec_run(["sh", "-c", "set -e; " + "; ".join(scripts)])
+    assert result.exit_code == 0, result.output.decode("utf-8", errors="replace")
+
 
 def add_set_version(set_name: str) -> None:
-    """セットのリポジトリに新しい版（コミット）を足す。
+    """テスト用のセットのリポジトリに新しい版（コミット）を足す。
 
-    mock モードでは模擬の Git サーバーの中で足し、real モードでは本物のリポジトリに push する。
+    E2E の Git サーバーのコンテナの中で、最初のスキルのフォルダの ``SKILL.md`` を書き換えてコミットし、push する。
     """
-    if MODE == "mock":
-        result = stack_container("mock-git").exec_run(["python", "mock_git_server.py", "add-version", set_name])
-        assert result.exit_code == 0, result.output
-        return
-    import subprocess
-    import tempfile
-
-    with tempfile.TemporaryDirectory() as work:
-        commands = [
-            ["git", "clone", "--quiet", "--depth", "1", REAL_SET_URL, work],
-            ["sh", "-c", f"mkdir -p {work}/workspace && date +%s%N > {work}/workspace/VERSION.txt"],
-            ["git", "-C", work, "add", "-A"],
-            ["git", "-C", work, "-c", "user.name=e2e", "-c", "user.email=e2e@example.test", "commit", "--quiet",
-             "-m", "E2E: 新しい版"],
-            ["git", "-C", work, "push", "--quiet", "origin", "HEAD"],
-        ]
-        for command in commands:
-            completed = subprocess.run(command, capture_output=True, text=True, timeout=60)
-            assert completed.returncode == 0, completed.stderr
+    definition = TEST_SKILL_SETS[set_name]
+    skill = sorted(path for path in definition["files"] if path.startswith("skills/"))[0]
+    bare = f"/srv/git/{definition['repository']}.git"
+    work = f"/tmp/e2e-version-{definition['repository']}"
+    script = (
+        f"set -e; rm -rf {work}; git clone -q {bare} {work}; cd {work}; date +%s%N >> {shlex.quote(skill)}; git add -A;"
+        " git -c user.name=e2e -c user.email=e2e@example.test commit -q -m 'E2E: 新しい版';"
+        f" git push -q origin HEAD:main; cd /; rm -rf {work}"
+    )
+    result = stack_container("app-git").exec_run(["sh", "-c", script])
+    assert result.exit_code == 0, result.output.decode("utf-8", errors="replace")
 
 
 # ---- テスト用のメールサーバー（Mailpit） ----
