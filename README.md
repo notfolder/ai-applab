@@ -263,6 +263,6 @@ docker compose -p applab-e2e --env-file .env --env-file e2e/env.real --profile r
 - コードを変えたら、先に E2E のイメージを作り直して起動し直す（`docker compose -p applab-e2e --env-file e2e/env.mock --profile mock build`、続けて `up -d caddy applab samba app-git`）。
 - real モードの前に、`.env` に次を書く。
   - `NAS_APP_FOLDER`: NAS の検証用フォルダ。テストは、その下にテストごとの名前のフォルダを作り、終わりに消す。
-  - `E2E_AI_BASE_URL`、`E2E_AI_KEY`、`E2E_AI_MODEL`: 接続先を指定できる AI。LiteLLM プロキシが無い間は、この Mac の Ollama を使う（例: `http://host.docker.internal:11434`、`ollama`、`llama3.2:3b`）。書かなければ月額契約のログインの方式になり、接続先を指定した環境の自動モードのテストは飛ばされる。
+  - `E2E_AI_BASE_URL`、`E2E_AI_KEY`、`E2E_AI_MODEL`: 接続先を指定できる AI。LiteLLM プロキシが無い間は、この Mac の Ollama を使う（例: `http://host.docker.internal:11434`、`ollama`、`qwen3:4b`。道具（Bash など）を呼べるモデルにする。`llama3.2:3b` は道具を呼ばないので、AI に操作を頼むテストが落ちる）。書かなければ月額契約のログインの方式になり、接続先を指定した環境の自動モードのテストは飛ばされる。
 - この Mac では、macOS の「ローカルネットワーク」で OrbStack を許可しておく（コンテナから NAS に届くようにするため）。
 - 対応表と依存の規則のチェック: `bash scripts/isdd/check.sh --strict`
