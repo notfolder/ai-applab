@@ -35,6 +35,13 @@ logger = logging.getLogger("applab.provisioner")
 
 START_FAILED = "環境を起動できませんでした"
 UI_WAIT_SECONDS = 120
+# 接続先を指定した環境に、登録したモデル名を渡す環境変数（既定のモデルと、既定のモデルを差し替える 3 つ）
+MODEL_ENVIRONMENT_VARIABLES = (
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+)
 # claudecodeui への利用者の登録を試す回数と、やり直す前に待つ秒数（待つ関数はテストで差し替える）
 UI_REGISTER_ATTEMPTS = 2
 UI_REGISTER_RETRY_SECONDS = 5
@@ -551,7 +558,10 @@ class EnvironmentProvisioner:
             environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
             environment["CLAUDE_CODE_AUTO_MODE_SERVER"] = "0"
             if connection.get("ai_model"):
-                environment["ANTHROPIC_MODEL"] = connection["ai_model"]
+                # claudecodeui の会話は Claude Code に既定のモデル（Claude のモデル名に読み替わる）を渡すので、
+                # 既定のモデルを差し替える 3 つも登録したモデル名にする
+                for name in MODEL_ENVIRONMENT_VARIABLES:
+                    environment[name] = connection["ai_model"]
         if connection.get("git_kind"):
             environment["GIT_KIND"] = connection["git_kind"]
             environment["GIT_HOST"] = connection.get("git_host") or ""

@@ -203,12 +203,32 @@ def test_接続先を指定の接続方式ではAIの接続先とGitの設定を
     assert environment["ANTHROPIC_BASE_URL"] == "https://ai.test/v1"
     assert environment["ANTHROPIC_AUTH_TOKEN"] == "sk-ai-key-0001"
     assert environment["ANTHROPIC_MODEL"] == "model-x"
+    assert environment["ANTHROPIC_DEFAULT_OPUS_MODEL"] == "model-x"
+    assert environment["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "model-x"
+    assert environment["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "model-x"
     assert environment["CLAUDE_CODE_AUTO_MODE_SERVER"] == "0"
     assert environment["GIT_KIND"] == "gitlab"
     assert environment["GIT_HOST"] == "gitlab.test"
     assert environment["GIT_TOKEN"] == "glpat-token-0001"
     assert environment["GIT_USER_NAME"] == "Taro"
     assert environment["GIT_USER_EMAIL"] == "taro@applab.test"
+
+
+def test_接続先を指定してもモデル名が無ければ既定のモデルを差し替える環境変数を渡さない(platform):
+    owner = platform.add_user("taro", ai=False)
+    platform.services.connection_settings.save(
+        owner, {"ai_mode": "endpoint", "ai_base_url": "https://ai.test/v1", "ai_key": "sk-ai-key-0001"}
+    )
+    environment_id = platform.create_environment(owner)
+    environment = platform.docker.specs[platform.container(environment_id)].environment
+    assert environment["ANTHROPIC_BASE_URL"] == "https://ai.test/v1"
+    for name in (
+        "ANTHROPIC_MODEL",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    ):
+        assert name not in environment, name
 
 
 def test_NASの部署共通アカウントは環境の環境変数にもマウントにも入れない(platform, owner):

@@ -68,7 +68,7 @@ flowchart LR
 5. 環境の中の AI に頼めば、AI が `applab` コマンドで、持ち主が画面でできる操作（公開アプリの登録と取り下げ、開ける人と SMB 共有の権限の指定、環境の作成・停止・再開・削除、NAS のマウント、接続設定とパスワードの変更、管理者なら利用者の管理）を、持ち主の立場で基盤に頼む。使い方は環境の中の共通のスキル `platform-settings` にあり、`applab` を引数なしで実行しても表示される。
    - キー、アクセストークン、パスワードは、会話やコマンドの引数に書かず、作業フォルダの直下の `.env`（`/workspace/<環境の名前>/.env`。worktree の中で実行しても、この `.env` を読む）に書き、`.gitignore` に `.env` を足す。変数の名前は `APPLAB_AI_KEY`、`APPLAB_GIT_TOKEN`、`APPLAB_CURRENT_PASSWORD`、`APPLAB_NEW_PASSWORD`、`APPLAB_TEMP_PASSWORD`。`.env` は SMB 共有には出ない。
    - `.env` は claudecodeui のファイルの一覧には出ない（`.gitignore` に入っているため）。環境の中の AI に「.env を見たい」と頼むと、会話に `.env` のリンクが出るので、それを押して claudecodeui で開き、書いて保存する（`.env` が無ければ、AI が空の `.env` を作り、`.gitignore` に `.env` があることを確かめてからリンクを出す）。
-   - AI の接続方式が「接続先を指定」（社内の LiteLLM など）の環境では、自動モードの判定を Claude Code 自身が行う（環境のコンテナに `CLAUDE_CODE_AUTO_MODE_SERVER=0` を付ける）。判定の要求も指定した接続先を通るので、その分の利用料が増える。接続方式を変えたあとは、環境を停止して再開すると反映される。
+   - AI の接続方式が「接続先を指定」（社内の LiteLLM など）の環境では、自動モードの判定を Claude Code 自身が行う（環境のコンテナに `CLAUDE_CODE_AUTO_MODE_SERVER=0` を付ける）。判定の要求も指定した接続先を通るので、その分の利用料が増える。モデル名を登録すると、claudecodeui の会話でもそのモデルが使われる（環境のコンテナに、既定のモデルを差し替える `ANTHROPIC_DEFAULT_OPUS_MODEL`、`ANTHROPIC_DEFAULT_SONNET_MODEL`、`ANTHROPIC_DEFAULT_HAIKU_MODEL` も同じモデル名で付ける）。接続方式を変えたあとは、環境を停止して再開すると反映される。
    - 1 つの環境では 1 つのアプリだけを作り、作業フォルダ（`/workspace/<環境の名前>`）そのものをアプリの Git リポジトリにする。2 つ目のアプリは別の環境で作る。
 6. NAS のマウントは、環境の詳細画面からも頼める（環境が作り直される）。
 
