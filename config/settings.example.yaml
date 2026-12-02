@@ -1,7 +1,7 @@
 # 基盤の設定の見本。config/settings.yaml に複製して書き換える（settings.yaml は git の管理外）。
 # 変えたあとは docker compose restart applab を実行する。
 
-# セットの一覧。環境の作成画面で選べる
+# セットの一覧。環境の作成画面で 0 個以上選べる（書いた順に並ぶ）
 skill_sets: []
 #  - name: isdd
 #    description: 要件定義から始める開発方式
@@ -9,6 +9,11 @@ skill_sets: []
 #    branch: main
 #    # アクセストークンが要るリポジトリは、トークンを入れた環境変数の名前を書く（値は .env に書く）
 #    token_env: ISDD_SET_TOKEN
+#    # グループ（任意、1〜30 文字）。同じグループのセットは 1 つの環境に 1 つだけ選べる
+#    group: AI開発フロー
+#  - name: gitlab-guide
+#    description: 社内 GitLab の使い方
+#    url: https://git.example.local/team/gitlab-guide-set.git
 
 # 基盤からの連絡。環境の一覧画面の上に表示する
 announcements: []

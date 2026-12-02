@@ -5,7 +5,7 @@
 | DS-ID | 修飾名 | 備考 |
 |---|---|---|
 | `DS-MD-MAIN` | `src/applab/main.py` | 基盤の入口。API と画面の配信を組み立て（差し替えの指定が無ければ、監視の間隔と通知のメールの送り直しの待ち時間を設定から渡す）、起動時の初期化と整合を呼ぶ |
-| `DS-MD-CONFIG` | `src/applab/config.py` | 設定の読み込み |
+| `DS-MD-CONFIG` | `src/applab/config.py` | 設定の読み込み（セットの定義のグループと、3 つの秒数の項目を含む） |
 | `DS-MD-DATABASE` | `src/applab/database.py` | DB への接続、テーブルの作成、旧い形の DB の確かめ（旧い形なら起動しない） |
 | `DS-MD-MODELS` | `src/applab/models.py` | データクラス（12 のテーブル） |
 | `DS-MD-SECURITY` | `src/applab/security.py` | パスワード、ログインのクッキー、署名付きの証明書 |
@@ -50,7 +50,7 @@
 | `DS-MD-PERSONAL-SETTINGS-VIEW` | `frontend/src/views/PersonalSettingsView.vue` | 個人設定画面 |
 | `DS-MD-USER-ADMIN-VIEW` | `frontend/src/views/UserAdminView.vue` | 利用者の管理画面 |
 | `DS-CL-SETTINGS` | `src/applab/config.py::Settings` | クラス |
-| `DS-SC-SKILL-SET-ENTRY` | `src/applab/config.py::SkillSetEntry` | クラス |
+| `DS-SC-SKILL-SET-ENTRY-WITH-GROUP` | `src/applab/config.py::SkillSetEntry` | クラス（グループを含む） |
 | `DS-CL-PASSWORD-HASHER` | `src/applab/security.py::PasswordHasher` | クラス |
 | `DS-CL-SESSION-MANAGER` | `src/applab/security.py::SessionManager` | クラス |
 | `DS-CL-IDENTITY-SIGNER` | `src/applab/security.py::IdentitySigner` | クラス |
@@ -60,6 +60,7 @@
 | `DS-CL-ENVIRONMENT-SERVICE` | `src/applab/services/environments.py::EnvironmentService` | クラス |
 | `DS-CL-ENVIRONMENT-PROVISIONER` | `src/applab/services/provisioner.py::EnvironmentProvisioner` | クラス |
 | `DS-CL-SKILL-SET-SERVICE` | `src/applab/services/skill_sets.py::SkillSetService` | クラス |
+| `DS-FN-VALIDATE-SKILL-SET-SELECTION` | `src/applab/services/skill_sets.py::SkillSetService.validate_skill_set_selection` | 関数 |
 | `DS-CL-PUBLISHED-APP-SERVICE` | `src/applab/services/published_apps.py::PublishedAppService` | クラス |
 | `DS-CL-SHARE-SERVICE` | `src/applab/services/shares.py::ShareService` | クラス |
 | `DS-CL-NAS-MOUNT-SERVICE` | `src/applab/services/nas_mounts.py::NasMountService` | クラス |

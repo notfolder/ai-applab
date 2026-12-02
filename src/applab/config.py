@@ -23,6 +23,7 @@ class SkillSetEntry(BaseModel):
         url: リポジトリの URL。
         branch: 取り込むブランチ。空ならリポジトリの既定。
         token_env: アクセストークンを入れた環境変数の名前。
+        group: グループの名前。同じグループのセットは 1 つの環境に 1 つだけ選べる。無ければ None。
     """
 
     name: str = Field(min_length=1, max_length=30)
@@ -30,6 +31,7 @@ class SkillSetEntry(BaseModel):
     url: str
     branch: str = Field(default="", max_length=100)
     token_env: str = ""
+    group: Optional[str] = Field(default=None, min_length=1, max_length=30)
 
     @field_validator("url")
     @classmethod

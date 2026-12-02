@@ -11,6 +11,7 @@ from typing import Any, Callable, Optional
 from git_repository_client import GitError, GitRepositoryClient
 
 from applab.config import ENVIRONMENT_UID, Settings, SkillSetEntry
+from applab.errors import invalid
 
 logger = logging.getLogger("applab.skill_sets")
 
@@ -49,8 +50,57 @@ class SkillSetService:
         self._latest: dict[str, tuple[float, Optional[str]]] = {}
 
     def list_sets(self) -> list[dict[str, Any]]:
-        """作成画面に出すセットの一覧（名前と説明）を返す。"""
-        return [{"name": entry.name, "description": entry.description} for entry in self._settings.skill_sets]
+        """作成画面に出すセットの一覧（名前、説明、グループ）を、設定ファイルに書いた順に返す。
+
+        Returns:
+            セットごとの名前、説明（無ければ空）、グループ（無ければ空）。
+        """
+        return [
+            {"name": entry.name, "description": entry.description, "group": entry.group or ""}
+            for entry in self._settings.skill_sets
+        ]
+
+    def validate_skill_set_selection(self, set_names: Any) -> list[str]:
+        """環境の作成で選んだセットの指定を確かめ、設定ファイルに書いた順に並べ直して返す。
+
+        指定が無いか ``None`` なら、セットを選ばないものとして空の一覧を返す。前後の空白を取り除き、空の要素と、
+        同じ名前の 2 回目からを除く。DB は読まない。
+
+        Args:
+            set_names: 選んだセットの名前の配列（依頼の値そのまま）。
+
+        Returns:
+            選んだセットの名前の一覧（設定ファイルに書いた順）。
+
+        Raises:
+            DomainError: 指定が配列でないか文字列でない要素があるとき、設定ファイルに無いセットの名前があるとき、
+                同じグループのセットを 2 つ以上選んだとき（どれも入力欄 ``set_names`` の入力の誤り）。
+        """
+        if set_names is None:
+            set_names = []
+        if not isinstance(set_names, list) or not all(isinstance(name, str) for name in set_names):
+            raise invalid("セットの指定が正しくありません", "set_names")
+        chosen: list[str] = []
+        for name in set_names:
+            name = name.strip()
+            if name and name not in chosen:
+                chosen.append(name)
+        for name in chosen:
+            if self._settings.find_skill_set(name) is None:
+                raise invalid(f"そのセットはありません: {name}", "set_names")
+        ordered = [entry for entry in self._settings.skill_sets if entry.name in chosen]
+        groups: dict[str, list[str]] = {}
+        for entry in ordered:
+            if entry.group:
+                groups.setdefault(entry.group, []).append(entry.name)
+        lines = [
+            f"{' と '.join(names)} は同時に選べません（グループ: {group}）"
+            for group, names in groups.items()
+            if len(names) >= 2
+        ]
+        if lines:
+            raise invalid("\n".join(lines), "set_names")
+        return [entry.name for entry in ordered]
 
     def apply_skill_set(self, entry: SkillSetEntry, home_dir: str) -> tuple[str, Optional[str]]:
         """セットを基盤の一時フォルダに取得し、リポジトリの中の置き方に従って利用者の設定フォルダへ複製する。

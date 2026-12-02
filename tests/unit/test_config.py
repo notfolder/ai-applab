@@ -336,3 +336,30 @@ def test_3つの秒数は1から60の整数だけ(tmp_path, name, value):
     path.write_text(f"{name}: {value}\n", encoding="utf-8")
     with pytest.raises(ValidationError):
         Settings.load(str(path))
+
+
+def test_セットのグループは無くてもよく_1文字と30文字は通る():
+    assert SkillSetEntry(name="a", url="http://git.test/a.git").group is None
+    assert SkillSetEntry(name="a", url="http://git.test/a.git", group="A").group == "A"
+    assert SkillSetEntry(name="a", url="http://git.test/a.git", group="開" * 30).group == "開" * 30
+
+
+@pytest.mark.parametrize("group", ["", "g" * 31])
+def test_セットのグループが0文字か31文字以上なら読み込みで断る(tmp_path, group):
+    path = tmp_path / "settings.yaml"
+    path.write_text(
+        f"skill_sets:\n  - name: a\n    url: http://git.test/a.git\n    group: '{group}'\n", encoding="utf-8"
+    )
+    with pytest.raises(ValidationError):
+        Settings(settings_file=str(path))
+
+
+def test_セットのグループを設定ファイルから読む(tmp_path):
+    path = tmp_path / "settings.yaml"
+    path.write_text(
+        "skill_sets:\n  - name: isdd\n    url: http://git.test/a.git\n    group: AI開発フロー\n"
+        "  - name: plain\n    url: http://git.test/b.git\n",
+        encoding="utf-8",
+    )
+    settings = Settings(settings_file=str(path))
+    assert [entry.group for entry in settings.skill_sets] == ["AI開発フロー", None]

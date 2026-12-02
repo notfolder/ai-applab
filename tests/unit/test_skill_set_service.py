@@ -53,10 +53,95 @@ def read(*parts):
 # ---- 一覧 ----
 
 
-def test_作成画面に出すセットの一覧は名前と説明(service):
+def test_作成画面に出すセットの一覧は名前と説明とグループ(service):
     assert service.list_sets() == [
-        {"name": SET_NAME, "description": "基本のセット"},
-        {"name": "plain", "description": ""},
+        {"name": SET_NAME, "description": "基本のセット", "group": ""},
+        {"name": "plain", "description": "", "group": ""},
+    ]
+
+
+# ---- セットの選び方の検査 ----
+
+
+@pytest.fixture
+def grouped(tmp_path, git, clock):
+    settings = make_settings(
+        tmp_path,
+        skill_sets=[
+            {"name": "free-a", "url": "http://git.test/free-a.git"},
+            {"name": "isdd", "url": "http://git.test/isdd.git", "group": "AI開発フロー"},
+            {"name": "ai-dlc", "url": "http://git.test/ai-dlc.git", "group": "AI開発フロー"},
+            {"name": "x1", "url": "http://git.test/x1.git", "group": "X"},
+            {"name": "foo", "url": "http://git.test/foo.git", "group": "AI開発フロー"},
+            {"name": "x2", "url": "http://git.test/x2.git", "group": "X"},
+            {"name": "free-b", "url": "http://git.test/free-b.git"},
+        ],
+    )
+    return SkillSetService(settings, git, clock=clock)
+
+
+def selection_error(service, value):
+    from applab.errors import DomainError
+
+    with pytest.raises(DomainError) as raised:
+        service.validate_skill_set_selection(value)
+    assert raised.value.field == "set_names"
+    assert raised.value.status == 400
+    return raised.value.message
+
+
+def test_グループのあるセットの一覧はグループを返す(grouped):
+    groups = {item["name"]: item["group"] for item in grouped.list_sets()}
+    assert groups["isdd"] == "AI開発フロー" and groups["free-a"] == ""
+    assert [item["name"] for item in grouped.list_sets()][:3] == ["free-a", "isdd", "ai-dlc"]
+
+
+@pytest.mark.parametrize("value", [None, []])
+def test_セットの指定が無いかnullなら空の一覧(grouped, value):
+    assert grouped.validate_skill_set_selection(value) == []
+
+
+@pytest.mark.parametrize("value", ["isdd", {"name": "isdd"}, 1, ["isdd", 1], [None]])
+def test_配列でないか文字列でない要素があれば断る(grouped, value):
+    assert selection_error(grouped, value) == "セットの指定が正しくありません"
+
+
+def test_前後の空白と空の要素と同じ名前の繰り返しを除く(grouped):
+    assert grouped.validate_skill_set_selection([" free-b ", "", "  ", "free-b", "free-a"]) == ["free-a", "free-b"]
+
+
+def test_無いセットの名前は指定の順で最初の1つを出す(grouped):
+    assert selection_error(grouped, ["free-a", "nope", "other"]) == "そのセットはありません: nope"
+
+
+def test_同じグループの2つを断る(grouped):
+    assert selection_error(grouped, ["ai-dlc", "isdd"]) == "isdd と ai-dlc は同時に選べません（グループ: AI開発フロー）"
+
+
+def test_同じグループの3つは設定ファイルの順に並べる(grouped):
+    assert (
+        selection_error(grouped, ["foo", "ai-dlc", "isdd"])
+        == "isdd と ai-dlc と foo は同時に選べません（グループ: AI開発フロー）"
+    )
+
+
+def test_反したグループが2つならグループの順に2行(grouped):
+    assert selection_error(grouped, ["x2", "x1", "ai-dlc", "isdd"]) == (
+        "isdd と ai-dlc は同時に選べません（グループ: AI開発フロー）\n"
+        "x1 と x2 は同時に選べません（グループ: X）"
+    )
+
+
+def test_無いセットは同じグループより先に断る(grouped):
+    assert selection_error(grouped, ["isdd", "ai-dlc", "nope"]) == "そのセットはありません: nope"
+
+
+def test_グループの無いセットはいくつでも通り_設定ファイルの順で返す(grouped):
+    assert grouped.validate_skill_set_selection(["free-b", "x2", "isdd", "free-a"]) == [
+        "free-a",
+        "isdd",
+        "x2",
+        "free-b",
     ]
 
 
