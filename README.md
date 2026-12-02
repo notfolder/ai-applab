@@ -235,11 +235,13 @@ docker compose --profile test run --rm unit pytest tests
 
 `.env` が無い場所では、E2E 用の値を使って `docker compose -p applab-e2e --env-file e2e/env.mock --profile test run --rm unit pytest tests` と実行できる。
 
-E2E テスト（mock モード。模擬の AI サーバー、E2E の Git サーバー、テスト用のメールサーバー（Mailpit）を使い、NAS を使うシナリオは選ばない）。全件は、compose のプロジェクトを分けて同時に流す（既定は 2 つ。`--projects` で 1〜4 に変えられる。テストのファイルを前回の実測の時間で組に分け、結果は `e2e/results/e2e-mock-<番号>.xml`、出力は `.e2e-runs/output-<番号>.log` に出る）:
+E2E テスト（mock モード。模擬の AI サーバー、E2E の Git サーバー、テスト用のメールサーバー（Mailpit）を使い、NAS を使うシナリオは選ばない）。全件は、実行の道具で流す（結果は `e2e/results/e2e-mock-<番号>.xml`、出力は `.e2e-runs/output-<番号>.log` に出る。2026-12-02 の実測で 39 本 95.7 分）:
 
 ```
-python3 e2e/run_mock_parallel.py --projects 2
+python3 e2e/run_mock_parallel.py
 ```
+
+`--projects <数>`（1〜4）を付けると、compose のプロジェクトを分けて同時に流す（テストのファイルを前回の実測の時間で組に分ける）。ただし、この Mac の OrbStack では 2 つ同時に流すと Docker がコンテナを止められない失敗が出て、時間もほとんど縮まないので、既定の 1 を使う。
 
 1 本だけ流すときは、1 つのプロジェクトで実行する:
 

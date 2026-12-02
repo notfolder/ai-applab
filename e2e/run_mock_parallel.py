@@ -5,7 +5,10 @@
 
 使い方（リポジトリの直下で実行する）:
 
-    python3 e2e/run_mock_parallel.py --projects 2
+    python3 e2e/run_mock_parallel.py
+
+既定は 1 つのプロジェクト。``--projects <数>`` で同時に流せるが、この Mac の OrbStack では 2 つ同時に流すと
+Docker がコンテナを止められない失敗が出て、時間もほとんど縮まない。
 """
 
 import argparse
@@ -24,7 +27,7 @@ BASE_PROJECT = "applab-e2e"
 BASE_ENV_FILE = "e2e/env.mock"
 RUNS_DIR = ".e2e-runs"
 RESULTS_DIR = "e2e/results"
-DEFAULT_PROJECTS = 2
+DEFAULT_PROJECTS = 1
 MAX_PROJECTS = 4
 UNKNOWN_FILE_SECONDS = 300.0
 PORT_STEP = 100
