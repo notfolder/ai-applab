@@ -242,8 +242,10 @@
 | `DS-TS-DOTENV-LINK-GUIDE-E2E` | `e2e/test_settings_command.py::test_dotenv_link_guide` | E2E テスト |
 | `DS-TS-NESTED-DOCKER-COMPOSE-APP-E2E` | `e2e/test_apps_and_storage.py::test_nested_docker_compose_app` | E2E テスト |
 | `DS-TS-NESTED-DOCKER-AFTER-RECREATION-E2E` | `e2e/test_apps_and_storage.py::test_nested_docker_after_recreation` | E2E テスト |
-| `DS-TS-MOCK-AI-SERVER` | `e2e/test_environments.py::test_environment_creation_with_set` | 模擬の AI サーバーに会話の要求が届くことを確かめるテスト |
-| `DS-TS-MOCK-GIT-SERVER` | `e2e/test_environments.py::test_announcements_and_set_update` | 模擬の Git サーバーからの取得と、新しい版の追加を確かめるテスト |
+| `DS-TS-MOCK-AI-SERVER-WITH-DOTENV-LINK` | `e2e/test_settings_command.py::test_dotenv_link_guide` | 模擬の AI サーバーが依頼に含まれた `.env` のパスからリンクの返事を返すことを確かめるテスト |
+| `DS-TS-MOCK-AI-SERVER-WITH-DOTENV-LINK` | `e2e/test_users_and_settings.py::test_auto_mode_with_endpoint` | 自動モードの判定を返さない接続先として模擬の AI サーバーを使うテスト |
+| `DS-TS-E2E-SKILL-SET-REPOSITORIES` | `e2e/test_environments.py::test_announcements_and_set_update` | E2E の Git サーバーのテスト用のセットの取得と、新しい版の追加を確かめるテスト |
+| `DS-TS-E2E-SKILL-SET-REPOSITORIES` | `e2e/test_environments.py::test_skill_set_combination_rules` | E2E の Git サーバーのテスト用のセット（グループ、形の誤り、名前の重複）を確かめるテスト |
 | `DS-MD-MAIL-CLIENT` | `external/mail/src/mail_client.py` | メールの連携ライブラリ |
 | `DS-CL-MAIL-CLIENT` | `external/mail/src/mail_client.py::MailClient` | クラス |
 | `DS-CL-MAIL-CLIENT` | `external/mail/src/mail_client.py::MailError` | 連携ライブラリの例外 |
