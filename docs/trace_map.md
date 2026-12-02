@@ -6,8 +6,8 @@
 |---|---|---|
 | `DS-MD-MAIN` | `src/applab/main.py` | 基盤の入口。API と画面の配信を組み立て（差し替えの指定が無ければ、監視の間隔と通知のメールの送り直しの待ち時間を設定から渡す）、起動時の初期化と整合を呼ぶ |
 | `DS-MD-CONFIG` | `src/applab/config.py` | 設定の読み込み |
-| `DS-MD-DATABASE` | `src/applab/database.py` | DB への接続、テーブルの作成、旧い形の DB の移し替え（本番環境の参照、接続設定の制約、環境の最初の会話の列） |
-| `DS-MD-MODELS` | `src/applab/models.py` | データクラス |
+| `DS-MD-DATABASE` | `src/applab/database.py` | DB への接続、テーブルの作成、旧い形の DB の確かめ（旧い形なら起動しない） |
+| `DS-MD-MODELS` | `src/applab/models.py` | データクラス（12 のテーブル） |
 | `DS-MD-SECURITY` | `src/applab/security.py` | パスワード、ログインのクッキー、署名付きの証明書 |
 | `DS-MD-ERRORS` | `src/applab/errors.py` | 業務上のエラー |
 | `DS-MD-USER-SERVICE` | `src/applab/services/users.py` | 利用者の処理 |
@@ -78,7 +78,8 @@
 | `DS-CL-NAS-VOLUME-CLIENT` | `external/nas/src/nas_volume_client.py::NasError` | 連携ライブラリの例外 |
 | `DS-SC-USERS-TABLE` | `src/applab/models.py::User` | データクラス |
 | `DS-SC-CONNECTION-SETTINGS-TABLE-WITH-OPTIONAL-TOKEN` | `src/applab/models.py::ConnectionSettings` | データクラス |
-| `DS-SC-ENVIRONMENTS-TABLE-WITH-FIRST-CONVERSATION` | `src/applab/models.py::Environment` | データクラス |
+| `DS-SC-ENVIRONMENTS-TABLE-FOR-COMBINED-SETS` | `src/applab/models.py::Environment` | データクラス |
+| `DS-SC-ENVIRONMENT-SKILL-SETS-TABLE` | `src/applab/models.py::EnvironmentSkillSet` | データクラス |
 | `DS-SC-PUBLISHED-APPS-TABLE-WITH-PRODUCTION` | `src/applab/models.py::PublishedApp` | データクラス |
 | `DS-SC-APP-VIEWERS-TABLE` | `src/applab/models.py::AppViewer` | データクラス |
 | `DS-SC-SHARE-PERMISSIONS-TABLE` | `src/applab/models.py::SharePermission` | データクラス |
@@ -384,7 +385,7 @@
 | `DS-SC-RELEASED-VERSIONS-TABLE` | `src/applab/models.py::ReleasedVersion` | データクラス |
 | `DS-SC-PRODUCTION-DOTENV-ITEMS-TABLE` | `src/applab/models.py::ProductionDotenvItem` | データクラス |
 | `DS-SC-RELAY-RECORDS-TABLE` | `src/applab/models.py::RelayRecord` | データクラス |
-| `DS-FN-MIGRATE-SCHEMA-ON-STARTUP` | `src/applab/database.py::migrate_schema_on_startup` | 関数 |
+| `DS-FN-REJECT-OLD-SCHEMA-ON-STARTUP` | `src/applab/database.py::reject_old_schema_on_startup` | 関数 |
 | `DS-SC-SETTINGS-FILE-WITH-INTERVALS` | `src/applab/config.py::Settings` | 設定ファイルと .env の項目（本番環境の上限、本番環境用のアドレスの範囲、メールの設定、監視の間隔、通知のメールの送り直しの待ち時間、起動を待つ時間の単位を含む） |
 | `DS-MD-GIT-REMOTE` | `src/applab/services/git_remote.py` | 作業フォルダのリポジトリのリモートの URL の検査、ホストの比べ方、アクセストークンの渡し方、clone の失敗の理由 |
 | `DS-FN-VALIDATE-REPOSITORY-URL` | `src/applab/services/git_remote.py::validate_repository_url` | 関数 |

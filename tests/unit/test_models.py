@@ -11,6 +11,7 @@ from applab.models import (
     AppViewer,
     ConnectionSettings,
     Environment,
+    EnvironmentSkillSet,
     NasMount,
     ProductionDotenvItem,
     ProductionEnvironment,
@@ -60,11 +61,12 @@ def env(sessions, owner):
     return add(sessions, environment(owner))[0][0]
 
 
-def test_空のDBに11のテーブルが作られる(sessions):
+def test_空のDBに12のテーブルが作られる(sessions):
     assert set(inspect(engine_of(sessions)).get_table_names()) == {
         "users",
         "connection_settings",
         "environments",
+        "environment_skill_sets",
         "production_environments",
         "released_versions",
         "production_dotenv_items",
@@ -156,16 +158,20 @@ def test_GitLabでトークンの無い接続設定を保存できる(sessions, 
 def test_環境の警告の既定は偽(sessions, env):
     with session_scope(sessions) as db:
         row = db.get(Environment, env)
-        assert (row.warning_first_conversation, row.warning_nas, row.warning_docker) == (False, False, False)
+        assert (row.warning_nas, row.warning_docker) == (False, False)
         assert row.warning_project is False
         assert row.busy_operation is None and row.error_message is None and row.ui_password is None
 
 
-def test_新しい環境の最初の会話の識別子は空で_開いたかは偽(sessions, env):
-    with session_scope(sessions) as db:
-        row = db.get(Environment, env)
-        assert row.first_conversation_id is None
-        assert row.first_conversation_opened is False
+def test_環境はセットと最初の会話の列を持たない(sessions, env):
+    columns = {column["name"] for column in inspect(engine_of(sessions)).get_columns("environments")}
+    assert not columns & {
+        "set_name",
+        "set_version",
+        "warning_first_conversation",
+        "first_conversation_id",
+        "first_conversation_opened",
+    }
 
 
 def test_環境は登録済みの利用者にだけ持たせられる(sessions):
@@ -203,10 +209,26 @@ def test_環境の状態は4つの値だけ(sessions, owner):
         add(sessions, environment(owner, name="bad", port=21999, subnet=99, token="bad", state="deleted"))
 
 
-def test_セットを選んだ環境は取り込んだ版が要る(sessions, owner):
+def test_環境に入れたセットは環境とセットの名前の組で1つ(sessions, owner, env):
+    add(sessions, EnvironmentSkillSet(environment_id=env, set_name="s1", set_version="pending"))
+    add(sessions, EnvironmentSkillSet(environment_id=env, set_name="s2", set_version="a" * 40))
     with pytest.raises(IntegrityError):
-        add(sessions, environment(owner, set_name="base-set", set_version=None))
-    add(sessions, environment(owner, set_name="base-set", set_version="a" * 40))
+        add(sessions, EnvironmentSkillSet(environment_id=env, set_name="s1", set_version="pending"))
+    other = add(sessions, environment(owner, name="second", port=21001, subnet=1, token="token-2"))[0][0]
+    add(sessions, EnvironmentSkillSet(environment_id=other, set_name="s1", set_version="pending"))
+
+
+@pytest.mark.parametrize("missing", ["environment_id", "set_name", "set_version"])
+def test_環境に入れたセットの必須の項目は空にできない(sessions, env, missing):
+    values = {"environment_id": env, "set_name": "s1", "set_version": "pending"}
+    values[missing] = None
+    with pytest.raises(IntegrityError):
+        add(sessions, EnvironmentSkillSet(**values))
+
+
+def test_環境に入れたセットは登録済みの環境にだけ付けられる(sessions):
+    with pytest.raises(IntegrityError):
+        add(sessions, EnvironmentSkillSet(environment_id=999, set_name="s1", set_version="pending"))
 
 
 @pytest.mark.parametrize("missing", ["owner_id", "name", "state", "screen_port", "subnet_index", "internal_token"])
