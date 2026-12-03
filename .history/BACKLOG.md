@@ -2,7 +2,7 @@
 
 ## claudecodeui 社内展開の基盤
 
-概要: .history/2026-12-04-0008-セットの組み合わせの実装と基盤の削除/summary.md（GitHub issue #9 の変更の記録は .history/20261202-combinable-skill-sets/、プルリクエスト #10）
+概要: .history/2026-12-04-0008-セットの組み合わせの実装と基盤の削除/summary.md（GitHub issue #9 の変更の記録は .history/20261202-combinable-skill-sets/。プルリクエスト #10 は 2026-12-04 に main へマージ済みで、issue #9 の変更は main に入っている）
 
 - [ ] 画面から始めた会話で、利用者設定の `auto` が既定として効くかを画面操作で確かめる。claudecodeui の設定「Skip permission prompts」を切にしてから見る（入だと確認をすべて省くモードで起動し、`auto` より優先される。2026-12-03 に調べた）（追加 2026-11-28、重要 高）
 - [ ] 本番の Linux サーバーが決まったら、特権ありの入れ子の Docker が動くかを確かめる（追加 2026-11-28、重要 低）
