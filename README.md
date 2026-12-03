@@ -278,3 +278,12 @@ docker compose -p applab-e2e --env-file .env --env-file e2e/env.real --profile r
   - `E2E_AI_BASE_URL`、`E2E_AI_KEY`、`E2E_AI_MODEL`: 接続先を指定できる AI。LiteLLM プロキシが無い間は、この Mac の Ollama を使う（例: `http://host.docker.internal:11434`、`ollama`、`qwen3:4b`。道具（Bash など）を呼べるモデルにする。`llama3.2:3b` は道具を呼ばないので、AI に操作を頼むテストが落ちる）。書かなければ月額契約のログインの方式になり、接続先を指定した環境の自動モードのテストは飛ばされる。
 - この Mac では、macOS の「ローカルネットワーク」で OrbStack を許可しておく（コンテナから NAS に届くようにするため）。
 - 対応表と依存の規則のチェック: `bash scripts/isdd/check.sh --strict`
+
+## ライセンス
+
+このリポジトリのコードと文書は MIT License で公開する（[LICENSE](LICENSE)）。
+
+MIT License が及ぶのは、このリポジトリにあるものだけ。Dockerfile がイメージを作るときに入れるソフトウェアは、それぞれのライセンスに従う。作ったイメージを配るときは、次のソフトウェアのライセンスの条件を確かめる。
+
+- 環境のイメージに入れる claudecodeui（npm の `@cloudcli-ai/cloudcli`）: AGPL-3.0-or-later。このリポジトリは claudecodeui のコードを含まず、公開されている配布物を書き換えずに入れる。
+- ファイル共有のイメージに入れる Samba: GPL-3.0。
