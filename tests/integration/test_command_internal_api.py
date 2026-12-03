@@ -486,10 +486,10 @@ def test_selfは合言葉の環境の名前と持ち主のユーザー名と役�
     assert inside.get("/internal/self", headers=admin_env[1]).json()["role"] == "admin"
 
 
-def test_セットの一覧は名前と説明と残りの数(platform, inside, env):
+def test_セットの一覧は名前と説明とグループと残りの数(platform, inside, env):
     _environment_id, headers = env
     body = inside.get("/internal/skill-sets", headers=headers).json()
-    assert body["skill_sets"] == [{"name": "base-set", "description": "基本のセット"}]
+    assert body["skill_sets"] == [{"name": "base-set", "description": "基本のセット", "group": ""}]
     assert (body["remaining"], body["max"]) == (2, 3)
 
 
@@ -507,10 +507,12 @@ def test_環境の一覧は持ち主の環境だけで画面のAPIと同じ項�
 def test_コマンドで環境を作ると持ち主の環境になり呼び出した環境と同じ言語(platform, taro, inside):
     source = taro.post("/api/environments", json={"name": "ja-env"}, headers={"Accept-Language": "ja-JP"}).json()["id"]
     headers = token_of(platform, source)
-    response = inside.post("/internal/environments", json={"name": "new-env", "set_name": "base-set"}, headers=headers)
+    response = inside.post(
+        "/internal/environments", json={"name": "new-env", "set_names": ["base-set"]}, headers=headers
+    )
     assert response.status_code == 200, response.text
     created = response.json()
-    assert (created["name"], created["set_name"], created["owner"]) == ("new-env", "base-set", "taro")
+    assert (created["name"], created["set_names"], created["owner"]) == ("new-env", ["base-set"], "taro")
     writes = [call[2] for call in platform.ui.calls if call[0] == "update_user_preferences"]
     assert writes == [{"userLanguage": "ja"}, {"userLanguage": "ja"}]
     assert [row["name"] for row in taro.get("/api/environments").json()] == ["ja-env", "new-env"]
@@ -521,12 +523,52 @@ def test_コマンドで環境を作ると持ち主の環境になり呼び出�
     [
         ({"name": "dev-env"}, "その名前の環境があります"),
         ({"name": "Bad_Name"}, "名前は半角の英小文字、数字、ハイフンで 3〜30 文字にしてください"),
-        ({"name": "new-env", "set_name": "none-set"}, "そのセットはありません"),
+        ({"name": "new-env", "set_names": ["none-set"]}, "そのセットはありません: none-set"),
+        ({"name": "new-env", "set_names": "base-set"}, "セットの指定が正しくありません"),
+        ({"name": "new-env", "set_names": ["base-set", 2]}, "セットの指定が正しくありません"),
     ],
 )
 def test_コマンドの環境の作成は画面と同じ文言で断る(platform, inside, env, payload, message):
     _environment_id, headers = env
     assert_error(inside.post("/internal/environments", json=payload, headers=headers), 400, message)
+
+
+@pytest.mark.parametrize("payload", [{}, {"set_names": None}, {"set_names": []}])
+def test_コマンドの環境の作成はセットの指定が無くても空でもよい(platform, inside, env, payload):
+    _environment_id, headers = env
+    response = inside.post("/internal/environments", json={"name": "new-env", **payload}, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["set_names"] == []
+
+
+def test_コマンドの環境の作成で同じグループのセットは1行と2行の文言で断る(make_platform):
+    platform = make_platform(
+        skill_sets=[
+            {"name": "isdd", "url": "http://git.test/isdd.git", "group": "AI開発フロー"},
+            {"name": "ai-dlc", "url": "http://git.test/ai-dlc.git", "group": "AI開発フロー"},
+            {"name": "x1", "url": "http://git.test/x1.git", "group": "X"},
+            {"name": "x2", "url": "http://git.test/x2.git", "group": "X"},
+        ]
+    )
+    taro = platform.api_user("taro")
+    source = taro.post("/api/environments", json={"name": "dev-env"}).json()["id"]
+    headers = token_of(platform, source)
+    inside = platform.client()
+    response = inside.post(
+        "/internal/environments", json={"name": "new-env", "set_names": ["ai-dlc", "isdd"]}, headers=headers
+    )
+    assert_error(response, 400, "isdd と ai-dlc は同時に選べません（グループ: AI開発フロー）", "set_names")
+    response = inside.post(
+        "/internal/environments", json={"name": "new-env", "set_names": ["x2", "isdd", "ai-dlc", "x1"]}, headers=headers
+    )
+    assert_error(
+        response,
+        400,
+        "isdd と ai-dlc は同時に選べません（グループ: AI開発フロー）\nx1 と x2 は同時に選べません（グループ: X）",
+        "set_names",
+    )
+    groups = [item["group"] for item in inside.get("/internal/skill-sets", headers=headers).json()["skill_sets"]]
+    assert groups == ["AI開発フロー", "AI開発フロー", "X", "X"]
 
 
 def test_環境の数の上限は画面と同じ(platform, taro, inside, env):
@@ -928,7 +970,7 @@ def test_コマンドで公開アプリと開ける人と共有の権限を設�
 def test_コマンドで環境を操作できる(platform, taro, env, command, jiro):
     environment_id, _headers = env
     create_env(jiro, "jiro-env")
-    assert command("set", "list") == (0, ["base-set\t基本のセット"], [])
+    assert command("set", "list") == (0, ["base-set\t基本のセット\t"], [])
     assert command("env", "create", "new-env", "--set", "base-set") == (0, ["依頼を受け付けました"], [])
     assert command("env", "list")[1] == ["dev-env\t-\t稼働中\t0\t本番環境なし", "new-env\tbase-set\t稼働中\t0\t本番環境なし"]
     assert command("env", "stop", "--env", "new-env") == (0, ["依頼を受け付けました"], [])

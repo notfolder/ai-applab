@@ -7,6 +7,7 @@ import shlex
 import socket
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Iterator, Optional
 
 import docker
@@ -25,8 +26,6 @@ PASSWORD = "password-1234"
 SETTINGS_FILE = "/work/config/settings.yaml"
 MOCK_AI_URL = os.environ.get("E2E_MOCK_AI_URL", "")
 MOCK_AI_KEY = "mock-ai-key-1234"
-MOCK_GIT = "http://mock-git:8000"
-REAL_SET_URL = os.environ.get("E2E_SET_REPOSITORY_URL", "")
 REAL_AI_URL = os.environ.get("E2E_AI_BASE_URL", "")
 REAL_AI_KEY = os.environ.get("E2E_AI_KEY", "") or "local"
 REAL_AI_MODEL = os.environ.get("E2E_AI_MODEL", "")
@@ -34,8 +33,52 @@ CREATE_TIMEOUT = 180
 MAILPIT = os.environ.get("E2E_MAILPIT_URL", "http://mailpit:8025")
 PRODUCTION_APP_DIR = os.path.join(os.path.dirname(__file__), "apps", "production-app")
 RELEASE_TIMEOUT = 900
+# 本番環境の操作（再起動、リリースと自動で前の版に戻す操作など）が終わるのを待つ上限の秒数
+OPERATION_TIMEOUT = 600
+# 後片付けで同時に消す数（コンテナ、ネットワーク、保存領域のそれぞれ）
+CLEANUP_WORKERS = 8
+# 後片付けでコンテナの削除を Docker に断られたときに試す回数と、試し直す前に待つ秒数
+CONTAINER_REMOVE_ATTEMPTS = 3
+CONTAINER_REMOVE_RETRY_SECONDS = 5
+# 基盤が消している途中のコンテナが消え終わるのを待つ上限の秒数
+CONTAINER_GONE_TIMEOUT = 120
+# mock モードだけ基準の設定に書く秒数（監視の間隔と送り直しの待ち時間は要件の 10 分の 1。real モードは書かない）
+MOCK_INTERVALS = {
+    "monitor_interval_seconds": 6,
+    "notification_retry_wait_seconds": 6,
+    "startup_wait_unit_seconds": 30,
+}
 # 片付けと NAS の用意に使う使い捨てのコンテナのイメージ（基盤のイメージ。名前で指す）
 HELPER_IMAGE = f"{STACK}-applab"
+# テスト用のセット（設定ファイルの基準の設定に、この順で並べる）。リポジトリは E2E の Git サーバーに、テストの始めに作る。
+# files が None のセットはリポジトリを作らない（取得に失敗する）。token が真のセットはアクセストークンを求める
+TEST_SKILL_SETS: dict[str, dict[str, Any]] = {
+    "s1": {"repository": "public-set-s1", "description": "スキルを 2 つ持つセット",
+           "files": {"skills/s1-a/SKILL.md": "s1-a", "skills/s1-b/SKILL.md": "s1-b", "README.md": "s1 の説明"}},
+    "s2": {"repository": "public-set-s2", "description": "スキルを 1 つ持つセット",
+           "files": {"skills/s2-a/SKILL.md": "s2-a"}},
+    "t1": {"repository": "public-set-t1", "description": "新しい版の確認に使うセット",
+           "files": {"skills/t1-a/SKILL.md": "t1-a"}},
+    "t2": {"repository": "public-set-t2", "description": "新しい版を足すセット",
+           "files": {"skills/t2-a/SKILL.md": "t2-a"}},
+    "isdd": {"repository": "public-set-isdd", "description": "同じグループのセット", "group": "AI開発フロー",
+             "files": {"skills/isdd-a/SKILL.md": "isdd-a"}},
+    "ai-dlc": {"repository": "public-set-ai-dlc", "description": "同じグループのセット", "group": "AI開発フロー",
+               "files": {"skills/ai-dlc-a/SKILL.md": "ai-dlc-a"}},
+    "guide": {"repository": "public-set-guide", "description": "名前がぶつかるセット",
+              "files": {"skills/g-a/SKILL.md": "g-a"}},
+    "dup": {"repository": "public-set-dup", "description": "名前がぶつかるセット",
+            "files": {"skills/g-a/SKILL.md": "g-a（dup）"}},
+    "common-dup": {"repository": "public-set-common-dup", "description": "共通のスキルと同じ名前のスキルを持つセット",
+                   "files": {"skills/nas-mount/SKILL.md": "nas-mount（common-dup）"}},
+    "bad": {"repository": "public-set-bad", "description": "skills/ 以外のファイルを持つセット",
+            "files": {"skills/b-a/SKILL.md": "b-a", "CLAUDE.md": "置けないファイル"}},
+    "private-set": {"repository": "set-private", "description": "アクセストークンが要るセット", "token": True,
+                    "files": {"skills/p-a/SKILL.md": "p-a"}},
+    "broken": {"repository": "public-set-missing", "description": "取得できないセット", "files": None},
+}
+# 基盤から E2E の Git サーバーに届く URL（compose の中のサービス名）
+SET_GIT_URL = "http://app-git:8000/git"
 # E2E のアプリのリポジトリを置く Git サーバー（app-git）。環境の中からは host.docker.internal で届く
 APP_GIT_PORT = int(os.environ.get("E2E_APP_GIT_PORT", "18096"))
 APP_GIT_HOST = f"host.docker.internal:{APP_GIT_PORT}"
@@ -48,26 +91,25 @@ client = docker.from_env()
 
 # ---- 設定ファイルと基盤の起動し直し ----
 
+def skill_set_entry(name: str) -> dict[str, Any]:
+    """テスト用のセットの、設定ファイルのセットの定義（基盤からは compose の中のサービス名で届く URL）。"""
+    definition = TEST_SKILL_SETS[name]
+    entry: dict[str, Any] = {
+        "name": name,
+        "description": definition["description"],
+        "url": f"{SET_GIT_URL}/{definition['repository']}.git",
+    }
+    if definition.get("group"):
+        entry["group"] = definition["group"]
+    if definition.get("token"):
+        entry["token_env"] = "E2E_SET_TOKEN"
+    return entry
+
+
 def base_settings() -> dict[str, Any]:
-    """テストの基準の設定。mock モードでは模擬の Git サーバーのセットを使う。"""
-    if MODE == "mock":
-        sets = [
-            {"name": "with-prompt", "description": "最初の指示文を持つセット", "url": f"{MOCK_GIT}/with-prompt.git"},
-            {"name": "no-prompt", "description": "最初の指示文を持たないセット", "url": f"{MOCK_GIT}/no-prompt.git"},
-            {"name": "private-set", "description": "アクセストークンが要るセット", "url": f"{MOCK_GIT}/private.git",
-             "token_env": "E2E_SET_TOKEN"},
-            {"name": "broken", "description": "取得できないセット", "url": f"{MOCK_GIT}/missing.git"},
-        ]
-    else:
-        sets = [{"name": "broken", "description": "取得できないセット", "url": "http://127.0.0.1:9/missing.git"}]
-        if REAL_SET_URL:
-            sets = [
-                {"name": "with-prompt", "description": "最初の指示文を持つセット", "url": REAL_SET_URL},
-                {"name": "no-prompt", "description": "新しい版の確認に使うセット", "url": REAL_SET_URL},
-                *sets,
-            ]
-    return {
-        "skill_sets": sets,
+    """テストの基準の設定。両方のモードで、E2E の Git サーバーのテスト用のセットを表の順に並べる。"""
+    settings: dict[str, Any] = {
+        "skill_sets": [skill_set_entry(name) for name in TEST_SKILL_SETS],
         "announcements": [],
         "max_environments_per_user": 3,
         "environment_memory": "4g",
@@ -75,6 +117,14 @@ def base_settings() -> dict[str, Any]:
         "max_published_apps_per_environment": 5,
         "default_permission_mode": "auto",
     }
+    if MODE == "mock":
+        settings.update(MOCK_INTERVALS)
+    return settings
+
+
+def monitor_wait_seconds(minutes: float) -> float:
+    """要件の待ち時間（分）を、設定の監視の間隔に合わせた秒数にする（要件の時間 × 監視の間隔 ÷ 60）。"""
+    return minutes * 60 * base_settings().get("monitor_interval_seconds", 60) / 60
 
 
 def write_settings(settings: dict[str, Any]) -> None:
@@ -84,7 +134,7 @@ def write_settings(settings: dict[str, Any]) -> None:
 
 
 def stack_container(role: str) -> Any:
-    """基盤のコンテナ（caddy、applab、samba、mock-git）を返す。"""
+    """基盤のコンテナ（caddy、applab、samba）と、テスト用のサービスのコンテナ（app-git など）を返す。"""
     return client.containers.get(f"{STACK}-{role}")
 
 
@@ -114,29 +164,109 @@ def restart_platform() -> None:
     wait_platform()
 
 
+def run_in_parallel(action: Callable[[Any], None], items: list[Any]) -> None:
+    """同じ種類の後片付けを、スレッドで同時に行う（同時に CLEANUP_WORKERS 個まで）。
+
+    どれかが失敗したら、ほかが終わるのを待ってから、その例外を上げる。
+    """
+    if not items:
+        return
+    with ThreadPoolExecutor(max_workers=CLEANUP_WORKERS) as pool:
+        for future in [pool.submit(action, item) for item in items]:
+            future.result()
+
+
+def remove_container(container: Any) -> None:
+    """コンテナを消す。Docker が止める合図の終わりを受け取れなかったと断ったときは、待って消し直す。
+    基盤が消している途中（409）なら、消え終わるのを待つ。
+
+    入れ子の Docker を持つコンテナを同時に止めると、Docker が「止めた通知を受け取れなかった」と 500 を返すことがある
+    （コンテナはその少しあとに止まる）。CONTAINER_REMOVE_ATTEMPTS 回断られたら、その例外を上げる。
+    """
+    for attempt in range(1, CONTAINER_REMOVE_ATTEMPTS + 1):
+        try:
+            container.remove(force=True, v=True)
+            return
+        except docker.errors.NotFound:
+            return
+        except docker.errors.APIError as error:
+            if error.status_code == 409:  # 基盤が消している途中（環境と本番環境の削除）。消え終わるのを待つ
+                wait_until(lambda: _container_gone(container), CONTAINER_GONE_TIMEOUT, 2,
+                           what=f"コンテナ {container.name} が消え終わること")
+                return
+            if attempt == CONTAINER_REMOVE_ATTEMPTS:
+                raise
+            time.sleep(CONTAINER_REMOVE_RETRY_SECONDS)
+
+
+def _container_gone(container: Any) -> bool:
+    try:
+        client.containers.get(container.id)
+    except docker.errors.NotFound:
+        return True
+    return False
+
+
+def remove_volume(volume: Any) -> None:
+    """保存領域を消す。一覧を取ったあとに基盤が消していれば、何もしない。"""
+    try:
+        volume.remove(force=True)
+    except docker.errors.NotFound:
+        pass
+
+
 def cleanup_stack() -> None:
-    """テストが残した環境と本番環境のコンテナ、ネットワーク、保存領域を消し、基盤のデータを空にする。"""
-    for prefix in (f"{STACK}-env-", f"{STACK}-prod-"):
-        for container in client.containers.list(all=True, filters={"name": prefix}):
-            if container.name.startswith(prefix):
-                container.remove(force=True, v=True)
+    """テストが残した環境と本番環境のコンテナ、ネットワーク、保存領域を消し、基盤のデータを空にする。
+
+    コンテナ、ネットワーク、保存領域の順に、種類ごとにまとめて同時に消す。種類ごとの数と時間を出す
+    （pytest の -s で見える）。
+    """
+    started = time.monotonic()
+    containers = [
+        container
+        for prefix in (f"{STACK}-env-", f"{STACK}-prod-")
+        for container in client.containers.list(all=True, filters={"name": prefix})
+        if container.name.startswith(prefix)
+    ]
+    run_in_parallel(remove_container, containers)
+    after_containers = time.monotonic()
     applab = stack_container("applab")
     samba = stack_container("samba")
     caddy = stack_container("caddy")
-    for prefix in (f"{STACK}-envnet-", f"{STACK}-prod-"):
-        for network in client.networks.list(names=[prefix]):
-            if not network.name.startswith(prefix):
-                continue
-            for member in (applab, caddy):
-                try:
-                    network.disconnect(member, force=True)
-                except docker.errors.APIError:
-                    pass
+
+    def remove_network(network: Any) -> None:
+        for member in (applab, caddy):
+            try:
+                network.disconnect(member, force=True)
+            except docker.errors.APIError:
+                pass
+        try:
             network.remove()
-    for prefix in (f"{STACK}-nas-", f"{STACK}-prod-"):
-        for volume in client.volumes.list(filters={"name": prefix}):
-            if volume.name.startswith(prefix) and volume.name != f"{STACK}-prod-state":
-                volume.remove(force=True)
+        except docker.errors.NotFound:  # 一覧を取ったあとに基盤が消した（消えていればよい）
+            pass
+
+    networks = [
+        network
+        for prefix in (f"{STACK}-envnet-", f"{STACK}-prod-")
+        for network in client.networks.list(names=[prefix])
+        if network.name.startswith(prefix)
+    ]
+    run_in_parallel(remove_network, networks)
+    after_networks = time.monotonic()
+    volumes = [
+        volume
+        for prefix in (f"{STACK}-nas-", f"{STACK}-prod-")
+        for volume in client.volumes.list(filters={"name": prefix})
+        if volume.name.startswith(prefix) and volume.name != f"{STACK}-prod-state"
+    ]
+    run_in_parallel(remove_volume, volumes)
+    after_volumes = time.monotonic()
+    print(
+        f"\n後片付けの内訳: コンテナ {len(containers)} 個 {after_containers - started:.1f} 秒、"
+        f"ネットワーク {len(networks)} 個 {after_networks - after_containers:.1f} 秒、"
+        f"保存領域 {len(volumes)} 個 {after_volumes - after_networks:.1f} 秒",
+        flush=True,
+    )
     applab.stop(timeout=20)
     samba.stop(timeout=10)
     client.containers.run(
@@ -157,14 +287,22 @@ def cleanup_stack() -> None:
 
 @pytest.fixture(scope="session", autouse=True)
 def stack() -> Iterator[None]:
-    """テストの始めと終わりに、前回と今回のテストが作ったものを消す。"""
+    """テストの始めと終わりに、前回と今回のテストが作ったものを消す。始めにテスト用のセットを作る。"""
     write_settings(base_settings())
-    cleanup_stack()
+    create_test_skill_sets()
+    timed_cleanup("始め")
     wait_platform()
     yield
     write_settings(base_settings())
-    cleanup_stack()
+    timed_cleanup("終わり")
     wait_platform()
+
+
+def timed_cleanup(when: str) -> None:
+    """後片付けを行い、かかった時間を出す（pytest の -s で見える）。"""
+    started = time.monotonic()
+    cleanup_stack()
+    print(f"\n後片付け（{when}）: {time.monotonic() - started:.1f} 秒", flush=True)
 
 
 # ---- API ----
@@ -255,10 +393,15 @@ def wait_state(api: Api, environment_id: int, state: str, timeout: float = CREAT
 
 
 def create_environment(
-    api: Api, name: str, set_name: Optional[str] = None, wait: bool = True, repository_url: Optional[str] = None
+    api: Api, name: str, set_names: Any = None, wait: bool = True, repository_url: Optional[str] = None
 ) -> dict[str, Any]:
-    """環境を作る。稼働中になるまで待つ。リポジトリの URL があれば、作業フォルダへ clone させる。"""
-    body: dict[str, Any] = {"name": name, "set_name": set_name}
+    """環境を作る。稼働中になるまで待つ。リポジトリの URL があれば、作業フォルダへ clone させる。
+
+    セットの名前は、名前の一覧か、1 つなら文字列で渡す。
+    """
+    if isinstance(set_names, str):
+        set_names = [set_names]
+    body: dict[str, Any] = {"name": name, "set_names": list(set_names or [])}
     if repository_url is not None:
         body["repository_url"] = repository_url
     response = api.post("/api/environments", body)
@@ -592,6 +735,26 @@ def body_text(page: Any) -> str:
     return str(page.locator("body").inner_text())
 
 
+ENTER_PATH = "/__applab_enter"
+
+
+def open_environment_screen(page: Any, environment: dict[str, Any]) -> Any:
+    """ログインした画面で、環境の画面の URL を開き、入るためのページを通って claudecodeui の先頭が出るまで待つ。"""
+    page.goto(environment["screen_url"])
+    page.wait_for_url(lambda url: ENTER_PATH not in url)
+    page.wait_for_load_state("networkidle")
+    page.locator("textarea").first.wait_for()
+    return page
+
+
+def ask_in_conversation(screen: Any, message: str) -> None:
+    """claudecodeui の画面の入力欄に頼みごとを書いて送る（新しい会話の画面で呼ぶと、新しい会話を始める）。"""
+    box = screen.locator("textarea").first
+    box.click()
+    box.fill(message)
+    box.press("Enter")
+
+
 def cli(*arguments: str) -> tuple[int, str]:
     """基盤のコンテナの中で、管理用のコマンドを実行する。"""
     result = stack_container("applab").exec_run(["python", "-m", "applab.cli", *arguments], demux=True)
@@ -647,32 +810,57 @@ def run_on_nas(command: str) -> tuple[int, str]:
         volume.remove(force=True)
 
 
-# ---- セットのリポジトリ ----
+# ---- セットのリポジトリ（E2E の Git サーバーのテスト用のセット） ----
+
+def _files_script(files: dict[str, str]) -> str:
+    """ファイルの一覧を、作業コピーに書くシェルのコマンドにする（中身は base64 で渡す）。"""
+    commands = []
+    for relative, content in files.items():
+        encoded = base64.b64encode(content.encode("utf-8")).decode("ascii")
+        quoted = shlex.quote(relative)
+        commands.append(f"mkdir -p \"$(dirname {quoted})\" && printf %s {encoded} | base64 -d > {quoted}")
+    return " && ".join(commands)
+
+
+def create_test_skill_sets() -> None:
+    """E2E の Git サーバーに、テスト用のセットのリポジトリを作り直す（既定のブランチ main の bare のリポジトリ）。
+
+    E2E の Git サーバーのコンテナの中で、作業コピーに中身を書いてコミットし、bare のリポジトリに push する。
+    前回のテストが足した版は、作り直しで消える。
+    """
+    scripts = []
+    for definition in TEST_SKILL_SETS.values():
+        bare = f"/srv/git/{definition['repository']}.git"
+        scripts.append(f"rm -rf {bare}")
+        if definition["files"] is None:
+            continue
+        work = f"/tmp/e2e-set-{definition['repository']}"
+        scripts.append(
+            f"rm -rf {work} && git init -q --bare --initial-branch=main {bare} && mkdir -p {work} && cd {work}"
+            f" && git init -q --initial-branch=main && {_files_script(definition['files'])} && git add -A"
+            " && git -c user.name=e2e -c user.email=e2e@example.test commit -q -m 'E2E: テスト用のセット'"
+            f" && git push -q {bare} HEAD:main && cd / && rm -rf {work}"
+        )
+    result = stack_container("app-git").exec_run(["sh", "-c", "set -e; " + "; ".join(scripts)])
+    assert result.exit_code == 0, result.output.decode("utf-8", errors="replace")
+
 
 def add_set_version(set_name: str) -> None:
-    """セットのリポジトリに新しい版（コミット）を足す。
+    """テスト用のセットのリポジトリに新しい版（コミット）を足す。
 
-    mock モードでは模擬の Git サーバーの中で足し、real モードでは本物のリポジトリに push する。
+    E2E の Git サーバーのコンテナの中で、最初のスキルのフォルダの ``SKILL.md`` を書き換えてコミットし、push する。
     """
-    if MODE == "mock":
-        result = stack_container("mock-git").exec_run(["python", "mock_git_server.py", "add-version", set_name])
-        assert result.exit_code == 0, result.output
-        return
-    import subprocess
-    import tempfile
-
-    with tempfile.TemporaryDirectory() as work:
-        commands = [
-            ["git", "clone", "--quiet", "--depth", "1", REAL_SET_URL, work],
-            ["sh", "-c", f"mkdir -p {work}/workspace && date +%s%N > {work}/workspace/VERSION.txt"],
-            ["git", "-C", work, "add", "-A"],
-            ["git", "-C", work, "-c", "user.name=e2e", "-c", "user.email=e2e@example.test", "commit", "--quiet",
-             "-m", "E2E: 新しい版"],
-            ["git", "-C", work, "push", "--quiet", "origin", "HEAD"],
-        ]
-        for command in commands:
-            completed = subprocess.run(command, capture_output=True, text=True, timeout=60)
-            assert completed.returncode == 0, completed.stderr
+    definition = TEST_SKILL_SETS[set_name]
+    skill = sorted(path for path in definition["files"] if path.startswith("skills/"))[0]
+    bare = f"/srv/git/{definition['repository']}.git"
+    work = f"/tmp/e2e-version-{definition['repository']}"
+    script = (
+        f"set -e; rm -rf {work}; git clone -q {bare} {work}; cd {work}; date +%s%N >> {shlex.quote(skill)}; git add -A;"
+        " git -c user.name=e2e -c user.email=e2e@example.test commit -q -m 'E2E: 新しい版';"
+        f" git push -q origin HEAD:main; cd /; rm -rf {work}"
+    )
+    result = stack_container("app-git").exec_run(["sh", "-c", script])
+    assert result.exit_code == 0, result.output.decode("utf-8", errors="replace")
 
 
 # ---- テスト用のメールサーバー（Mailpit） ----
@@ -763,6 +951,18 @@ def wait_production(
     return wait_until(check, timeout, 2, what=f"本番環境が {state} になること")
 
 
+def wait_production_operation(api: Api, environment_id: int, timeout: float = OPERATION_TIMEOUT) -> dict[str, Any]:
+    """本番環境の操作が終わる（状態が「動作中」か「起動しなかった」になり、実行中の操作が無くなる）まで待つ。"""
+
+    def check() -> Any:
+        body = production_of(api, environment_id)
+        if body.get("state") not in ("running", "startup_failed") or body.get("busy"):
+            return None
+        return body
+
+    return wait_until(check, timeout, 2, what="本番環境の操作が終わること")
+
+
 def create_production(api: Api, environment_id: int) -> dict[str, Any]:
     """作業フォルダをリモートの既定のブランチに push 済みにしてから本番環境を作り、稼働中になるまで待つ。"""
     ensure_pushed_workspace(environment_id)
@@ -793,11 +993,11 @@ def commit_production_app(
     code, output = run_in_environment(environment_id, f"test -d {directory}/.git || git init -q {directory}")
     assert code == 0, output
     write_in_environment(environment_id, app_path(environment_id, ".gitignore"), ".env\n")
-    for name in ("compose.yaml", ".env.example", "Dockerfile", "server.py"):
+    for name in ("compose.yaml", ".env.example", "Dockerfile", "web.sh"):
         with open(os.path.join(PRODUCTION_APP_DIR, name), encoding="utf-8") as handle:
             text = handle.read()
-        if name == "server.py":
-            text = text.replace('VERSION = "version-1"', f'VERSION = "{version}"')
+        if name == "web.sh":
+            text = text.replace('VERSION="version-1"', f'VERSION="{version}"')
         if name == "compose.yaml" and broken:
             text = text.replace("    build: .\n", '    build: .\n    command: ["sh", "-c", "exit 1"]\n')
         write_in_environment(environment_id, app_path(environment_id, name), text)

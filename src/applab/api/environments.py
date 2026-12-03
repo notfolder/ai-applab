@@ -23,7 +23,7 @@ def list_announcements(
 def list_skill_sets(
     user: dict[str, Any] = Depends(get_current_user), services: SimpleNamespace = Depends(get_services)
 ) -> dict[str, Any]:
-    """セットの一覧と、作れる環境の残りの数を返す。"""
+    """セットの一覧（名前、説明、グループ。設定ファイルに書いた順）と、作れる環境の残りの数を返す。"""
     return {
         "skill_sets": services.skill_sets.list_sets(),
         "remaining": services.environments.remaining_count(user["id"]),
@@ -49,12 +49,13 @@ def create_environment(
 ) -> dict[str, Any]:
     """環境の作成を受け付ける。環境の画面の言語は、ブラウザが希望する言語（``Accept-Language``）から決める。
 
-    本文の ``repository_url``（空でもよい）があれば、作業フォルダへ clone するリポジトリの URL として渡す。
+    本文の ``set_names``（セットの名前の配列。空でもよい）を選んだセットとして、``repository_url``（空でもよい）を
+    作業フォルダへ clone するリポジトリの URL として渡す。
     """
     result: dict[str, Any] = services.environments.create_environment(
         user["id"],
         payload.get("name"),
-        payload.get("set_name"),
+        payload.get("set_names"),
         ui_language=choose_ui_language(request.headers.get("accept-language")),
         repository_url=payload.get("repository_url"),
     )

@@ -68,30 +68,33 @@ def test_ログインは画面のトークンを返す():
     assert recorder.json() == {"username": "taro", "password": "ui-password"}
 
 
+@pytest.mark.parametrize("method", ["register_user", "login"])
+def test_利用者の登録とログインの制限時間は60秒(method):
+    recorder = Recorder(body={"token": "screen-token"})
+    getattr(client_with(recorder), method)("taro", "ui-password")
+    assert recorder.last.extensions["timeout"] == {"connect": 60.0, "read": 60.0, "write": 60.0, "pool": 60.0}
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda client: client.get_auth_status(),
+        lambda client: client.complete_onboarding("screen-token"),
+        lambda client: client.get_user_preferences("screen-token"),
+        lambda client: client.update_user_preferences("screen-token", {"userLanguage": "ja"}),
+    ],
+)
+def test_ほかの操作の制限時間は10秒(call):
+    recorder = Recorder(body={"success": True, "preferences": {}})
+    call(client_with(recorder))
+    assert recorder.last.extensions["timeout"] == {"connect": 10.0, "read": 10.0, "write": 10.0, "pool": 10.0}
+
+
 @pytest.mark.parametrize("body", [{}, {"token": ""}, {"token": None}, {"token": 123}])
 @pytest.mark.parametrize("method", ["register_user", "login"])
 def test_応答に画面のトークンが無ければ失敗にする(method, body):
     with pytest.raises(ClaudecodeuiError):
         getattr(client_with(Recorder(body=body)), method)("taro", "ui-password")
-
-
-def test_APIキーの作成は画面のトークンを付けて呼ぶ():
-    recorder = Recorder(body={"success": True, "apiKey": {"id": 1, "keyName": "first", "apiKey": "ck_abc"}})
-    assert client_with(recorder).create_api_key("screen-token", "first") == "ck_abc"
-    assert recorder.last.method == "POST"
-    assert recorder.last.url.path == "/api/settings/api-keys"
-    assert recorder.last.headers["authorization"] == "Bearer screen-token"
-    assert recorder.json() == {"keyName": "first"}
-
-
-def test_APIキーが文字列で返る形も読める():
-    assert client_with(Recorder(body={"apiKey": "ck_plain"})).create_api_key("t", "first") == "ck_plain"
-
-
-@pytest.mark.parametrize("body", [{}, {"apiKey": {}}, {"apiKey": ""}])
-def test_応答にAPIキーが無ければ失敗にする(body):
-    with pytest.raises(ClaudecodeuiError):
-        client_with(Recorder(body=body)).create_api_key("t", "first")
 
 
 def test_初回の案内の完了は画面のトークンを付けて呼ぶ():
@@ -100,49 +103,6 @@ def test_初回の案内の完了は画面のトークンを付けて呼ぶ():
     assert recorder.last.method == "POST"
     assert recorder.last.url.path == "/api/user/complete-onboarding"
     assert recorder.last.headers["authorization"] == "Bearer screen-token"
-
-
-def test_会話の開始はAPIキーと作業フォルダと指示文と権限の扱いを送り識別子を受け取る():
-    recorder = Recorder(body={"success": True, "sessionId": "session-1"})
-    result = client_with(recorder).start_conversation("ck_abc", "/workspace", "要件を聞いてください")
-    assert result == "session-1"
-    assert recorder.last.method == "POST"
-    assert recorder.last.url.path == "/api/agent"
-    assert recorder.last.headers["x-api-key"] == "ck_abc"
-    assert "authorization" not in recorder.last.headers
-    body = recorder.json()
-    assert body["projectPath"] == "/workspace"
-    assert body["message"] == "要件を聞いてください"
-    assert body["permissionMode"] == "plan"
-    assert body["stream"] is False
-
-
-def test_会話の開始でモデルを指定するとモデルの名前を送り_指定しなければ送らない():
-    recorder = Recorder(body={"success": True, "sessionId": "session-1"})
-    client_with(recorder).start_conversation("ck_abc", "/workspace", "指示", model="model-x")
-    assert recorder.json()["model"] == "model-x"
-    client_with(recorder).start_conversation("ck_abc", "/workspace", "指示")
-    assert "model" not in recorder.json()
-
-
-def test_会話の開始は指定した秒数まで待つ():
-    recorder = Recorder(body={"success": True, "sessionId": "session-1"})
-    client_with(recorder).start_conversation("ck_abc", "/workspace", "指示", timeout=120)
-    assert recorder.last.extensions["timeout"]["read"] == 120
-    client_with(recorder).get_auth_status()
-    assert recorder.last.extensions["timeout"]["read"] == 10
-
-
-def test_会話の開始で権限の扱いを指定できる():
-    recorder = Recorder(body={"success": True, "sessionId": "session-1"})
-    client_with(recorder).start_conversation("ck_abc", "/workspace", "指示", permission_mode="default")
-    assert recorder.json()["permissionMode"] == "default"
-
-
-@pytest.mark.parametrize("body", [{"success": True}, {"success": False, "sessionId": "s"}, {"sessionId": ""}])
-def test_会話の識別子が返らなければ失敗にする(body):
-    with pytest.raises(ClaudecodeuiError):
-        client_with(Recorder(body=body)).start_conversation("ck_abc", "/workspace", "指示")
 
 
 def test_利用者の設定の取得は画面のトークンを付けて呼び設定を返す():
@@ -182,9 +142,7 @@ CALLS = [
     lambda c: c.get_auth_status(),
     lambda c: c.register_user("taro", "ui-password"),
     lambda c: c.login("taro", "ui-password"),
-    lambda c: c.create_api_key("screen-token", "first"),
     lambda c: c.complete_onboarding("screen-token"),
-    lambda c: c.start_conversation("ck_abc", "/workspace", "指示"),
     lambda c: c.get_user_preferences("screen-token"),
     lambda c: c.update_user_preferences("screen-token", {"userLanguage": "ja"}),
 ]
@@ -217,12 +175,9 @@ def test_失敗の文言にパスワードとトークンを入れない():
     with pytest.raises(ClaudecodeuiError) as login_error:
         client.login("taro", "ui-password-secret")
     assert "ui-password-secret" not in str(login_error.value)
-    with pytest.raises(ClaudecodeuiError) as key_error:
-        client.create_api_key("screen-token-secret", "first")
-    assert "screen-token-secret" not in str(key_error.value)
-    with pytest.raises(ClaudecodeuiError) as agent_error:
-        client.start_conversation("ck_secret_key", "/workspace", "指示")
-    assert "ck_secret_key" not in str(agent_error.value)
+    with pytest.raises(ClaudecodeuiError) as preferences_error:
+        client.get_user_preferences("screen-token-secret")
+    assert "screen-token-secret" not in str(preferences_error.value)
 
 
 # ---- プロジェクトの作成 ----
@@ -263,28 +218,3 @@ def test_プロジェクトの作成でつながらなければエラーにす�
     with pytest.raises(ClaudecodeuiError):
         client_with(recorder).create_project("screen-token", "/workspace/appx", "appx")
 
-
-# ---- 会話の画面の場所 ----
-
-
-def test_会話の画面の場所は_session_と識別子():
-    assert ClaudecodeuiClient.conversation_page_path("f9cf775a-9427-4275-99e4-2bcb073ebe72") == (
-        "/session/f9cf775a-9427-4275-99e4-2bcb073ebe72"
-    )
-    assert ClaudecodeuiClient.conversation_page_path("a_b.c~d") == "/session/a_b.c~d"
-
-
-@pytest.mark.parametrize(
-    ("session_id", "path"),
-    [("a/b", "/session/a%2Fb"), ("a?b", "/session/a%3Fb"), ("a#b", "/session/a%23b"), ("a b", "/session/a%20b"), ("a%b", "/session/a%25b")],
-)
-def test_会話の画面の場所は記号を符号化する(session_id, path):
-    assert ClaudecodeuiClient.conversation_page_path(session_id) == path
-
-
-def test_会話の画面の場所は空の識別子をエラーにし_通信しない():
-    recorder = Recorder()
-    client = ClaudecodeuiClient(BASE, transport=httpx.MockTransport(recorder))
-    with pytest.raises(ClaudecodeuiError):
-        client.conversation_page_path("")
-    assert recorder.requests == []

@@ -84,7 +84,7 @@ def get_self(caller: dict[str, Any] = Depends(command_caller)) -> dict[str, Any]
 def list_skill_sets(
     caller: dict[str, Any] = Depends(command_caller), services: SimpleNamespace = Depends(get_services)
 ) -> dict[str, Any]:
-    """セットの一覧（名前と説明）と、作れる環境の残りの数を返す。"""
+    """セットの一覧（名前、説明、グループ。設定ファイルに書いた順）と、作れる環境の残りの数を返す。"""
     return {
         "skill_sets": services.skill_sets.list_sets(),
         "remaining": services.environments.remaining_count(caller["owner_id"]),
@@ -112,10 +112,11 @@ def create_environment(
 ) -> dict[str, Any]:
     """持ち主の環境の作成を受け付ける。環境の画面の言語は、呼び出した環境の画面と同じにする。
 
-    本文の ``repository_url``（空でもよい）があれば、作業フォルダへ clone するリポジトリの URL として渡す。
+    本文の ``set_names``（セットの名前の配列。空でもよい）を選んだセットとして、``repository_url``（空でもよい）を
+    作業フォルダへ clone するリポジトリの URL として渡す。
     """
     result: dict[str, Any] = services.settings_command.create_environment(
-        caller, payload.get("name"), payload.get("set_name"), payload.get("repository_url")
+        caller, payload.get("name"), payload.get("set_names"), payload.get("repository_url")
     )
     return result
 

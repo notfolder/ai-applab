@@ -152,80 +152,46 @@ def test_環境を持つ利用者の行は消せない(sessions):
     assert count(sessions, User) == 2
 
 
-OLD_PUBLISHED_APPS = """CREATE TABLE published_apps (
-    id INTEGER NOT NULL, environment_id INTEGER NOT NULL, name TEXT NOT NULL, internal_port INTEGER NOT NULL,
-    public_port INTEGER NOT NULL, visibility TEXT NOT NULL,
-    PRIMARY KEY (id), UNIQUE (environment_id, name), UNIQUE (environment_id, internal_port),
-    CHECK (visibility in ('all', 'specified')), CHECK (internal_port between 1024 and 65535),
-    FOREIGN KEY(environment_id) REFERENCES environments (id) ON DELETE CASCADE, UNIQUE (public_port))"""
-OLD_NAS_MOUNTS = """CREATE TABLE nas_mounts (
-    id INTEGER NOT NULL, environment_id INTEGER NOT NULL, nas_path TEXT NOT NULL, target_path TEXT NOT NULL,
-    read_only BOOLEAN NOT NULL, PRIMARY KEY (id), UNIQUE (environment_id, target_path),
-    FOREIGN KEY(environment_id) REFERENCES environments (id) ON DELETE CASCADE)"""
-
-
-OLD_CONNECTION_SETTINGS = """CREATE TABLE connection_settings (
-    user_id INTEGER NOT NULL, ai_mode TEXT NOT NULL, ai_base_url TEXT, ai_key TEXT, ai_model TEXT,
-    git_kind TEXT, git_host TEXT, git_token TEXT, git_user_name TEXT, git_user_email TEXT,
-    PRIMARY KEY (user_id),
-    CHECK (ai_mode in ('endpoint', 'subscription')),
-    CHECK (ai_mode != 'endpoint' or (ai_base_url is not null and ai_key is not null)),
-    CHECK (git_kind is null or git_kind in ('gitlab', 'github')),
-    CHECK (git_kind is null or (git_host is not null and git_token is not null
-        and git_user_name is not null and git_user_email is not null)),
-    FOREIGN KEY(user_id) REFERENCES users (id))"""
+OLD_ENVIRONMENTS = """CREATE TABLE environments (
+    id INTEGER NOT NULL, owner_id INTEGER NOT NULL, name TEXT NOT NULL, set_name TEXT, set_version TEXT,
+    state TEXT NOT NULL, error_message TEXT, busy_operation TEXT,
+    warning_first_conversation BOOLEAN NOT NULL, warning_nas BOOLEAN NOT NULL, warning_docker BOOLEAN NOT NULL,
+    warning_project BOOLEAN NOT NULL, screen_port INTEGER NOT NULL, subnet_index INTEGER NOT NULL,
+    internal_token TEXT NOT NULL, ui_password TEXT, first_conversation_id TEXT,
+    first_conversation_opened BOOLEAN NOT NULL DEFAULT 0,
+    PRIMARY KEY (id), UNIQUE (owner_id, name), UNIQUE (screen_port), UNIQUE (subnet_index), UNIQUE (internal_token))"""
 
 
 def make_old_database(path):
-    """旧い形の DB を作る。
+    """この変更より前の形の DB を作る。環境のテーブルにセットの名前の列があり、環境に入れたセットのテーブルは無い。"""
+    import sqlite3
 
-    公開アプリと NAS のマウントに本番環境への参照が無く、本番環境のテーブルも無い。接続設定はアクセストークンを
-    必須にする制約の形で、種類が GitHub で利用者が入れたホスト名とトークンのある行と、種類が GitLab の行がある。
-    環境のテーブルに最初の会話の 2 つの列が無い。
-    """
-    factory = create_session_factory(path)
-    owner, guest, ids = populate(factory)
-    engine = engine_of(factory)
-    with engine.begin() as connection:
-        rows = {
-            name: [dict(row._mapping) for row in connection.execute(text(f"SELECT * FROM {name}"))]
-            for name in ("published_apps", "nas_mounts", "app_viewers")
-        }
-    raw = engine.raw_connection()
-    connection = raw.driver_connection
-    connection.isolation_level = None
-    connection.execute("PRAGMA foreign_keys=OFF")
-    for name in ("published_apps", "nas_mounts", "production_environments", "released_versions",
-                 "production_dotenv_items", "relay_records"):
-        connection.execute(f"DROP TABLE {name}")
-    connection.execute(OLD_PUBLISHED_APPS)
-    connection.execute(OLD_NAS_MOUNTS)
-    for row in rows["published_apps"]:
-        connection.execute(
-            "INSERT INTO published_apps VALUES (?, ?, ?, ?, ?, ?)",
-            (row["id"], row["environment_id"], row["name"], row["internal_port"], row["public_port"], row["visibility"]),
-        )
-    for row in rows["nas_mounts"]:
-        connection.execute(
-            "INSERT INTO nas_mounts VALUES (?, ?, ?, ?, ?)",
-            (row["id"], row["environment_id"], row["nas_path"], row["target_path"], row["read_only"]),
-        )
-    connection.execute("DROP TABLE connection_settings")
-    connection.execute(OLD_CONNECTION_SETTINGS)
+    connection = sqlite3.connect(path)
     connection.execute(
-        "INSERT INTO connection_settings VALUES (?, 'subscription', NULL, NULL, NULL, 'github', ?, ?, ?, ?)",
-        (owner, "git.example.test", "token-github", "太郎", "taro@example.test"),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL, display_name TEXT NOT NULL,"
+        " password_hash TEXT NOT NULL, role TEXT NOT NULL, is_active BOOLEAN NOT NULL)"
     )
+    connection.execute(OLD_ENVIRONMENTS)
+    connection.execute("INSERT INTO users VALUES (1, 'taro', '太郎', 'h', 'user', 1)")
     connection.execute(
-        "INSERT INTO connection_settings VALUES (?, 'subscription', NULL, NULL, NULL, 'gitlab', ?, ?, ?, ?)",
-        (guest, "gitlab.example.test", "token-gitlab", "次郎", "jiro@example.test"),
+        "INSERT INTO environments VALUES (1, 1, 'old-env', 'isdd', 'pending', 'running', NULL, NULL,"
+        " 0, 0, 0, 0, 21000, 0, 'token-1', NULL, NULL, 0)"
     )
-    connection.execute("ALTER TABLE environments DROP COLUMN first_conversation_opened")
-    connection.execute("ALTER TABLE environments DROP COLUMN first_conversation_id")
-    connection.execute("PRAGMA foreign_keys=ON")
-    raw.close()
-    engine.dispose()
-    return owner, guest, ids
+    connection.commit()
+    connection.close()
+
+
+def file_digest(path):
+    import hashlib
+
+    with open(path, "rb") as stream:
+        return hashlib.sha256(stream.read()).hexdigest()
+
+
+def table_names(factory):
+    from sqlalchemy import inspect as sa_inspect
+
+    return set(sa_inspect(engine_of(factory)).get_table_names())
 
 
 def columns_of(factory, name):
@@ -234,180 +200,65 @@ def columns_of(factory, name):
     return {column["name"] for column in sa_inspect(engine_of(factory)).get_columns(name)}
 
 
-def test_旧い形のDBは起動のときに新しい形に移し_行が残る(tmp_path):
-    from applab.models import ProductionEnvironment
-
-    path = str(tmp_path / "applab.db")
-    owner, _guest, ((first_env, first_app), _second) = make_old_database(path)
-    factory = create_session_factory(path)
-    try:
-        assert "production_id" in columns_of(factory, "published_apps")
-        assert "production_id" in columns_of(factory, "nas_mounts")
-        assert count(factory, PublishedApp) == 2
-        assert count(factory, NasMount) == 2
-        assert count(factory, AppViewer) == 4
-        with session_scope(factory) as db:
-            app = db.get(PublishedApp, first_app)
-            assert (app.environment_id, app.production_id, app.name, app.public_port) == (first_env, None, "web", 20000)
-            assert db.execute(text("PRAGMA foreign_keys")).scalar() == 1
-        with session_scope(factory) as db:
-            production = ProductionEnvironment(
-                environment_id=first_env, state="creating", memory_gb=2, cpus=1, subnet_index=0
-            )
-            db.add(production)
-            db.flush()
-            db.add(PublishedApp(production_id=production.id, name="web", internal_port=3000, public_port=20005))
-            db.add(NasMount(production_id=production.id, nas_path="a", target_path="/mnt/nas/a", read_only=True))
-        assert count(factory, PublishedApp) == 3
-        with pytest.raises(IntegrityError):
-            with session_scope(factory) as db:
-                db.add(PublishedApp(name="none", internal_port=3000, public_port=20006))
-        # 移したテーブルでも、環境の削除で公開アプリと開ける人が一緒に消える
-        with session_scope(factory) as db:
-            db.execute(delete(PublishedApp).where(PublishedApp.id == first_app))
-        assert count(factory, AppViewer) == 2
-    finally:
-        engine_of(factory).dispose()
+def test_新しいDBに環境に入れたセットのテーブルがあり_環境にセットと最初の会話の列が無い(sessions):
+    assert "environment_skill_sets" in table_names(sessions)
+    assert columns_of(sessions, "environment_skill_sets") == {"id", "environment_id", "set_name", "set_version"}
+    environment_columns = columns_of(sessions, "environments")
+    for removed in (
+        "set_name",
+        "set_version",
+        "warning_first_conversation",
+        "first_conversation_id",
+        "first_conversation_opened",
+    ):
+        assert removed not in environment_columns
 
 
-def test_旧い形の接続設定と環境は起動のときに移し_行と値が残る(tmp_path):
-    from applab.models import ConnectionSettings
-
-    path = str(tmp_path / "applab.db")
-    owner, guest, ((first_env, _app), (second_env, _app2)) = make_old_database(path)
-    factory = create_session_factory(path)
-    try:
-        assert {"first_conversation_id", "first_conversation_opened"} <= columns_of(factory, "environments")
-        with session_scope(factory) as db:
-            github = db.get(ConnectionSettings, owner)
-            assert (github.git_kind, github.git_host, github.git_token) == ("github", "git.example.test", "token-github")
-            assert (github.git_user_name, github.git_user_email) == ("太郎", "taro@example.test")
-            gitlab = db.get(ConnectionSettings, guest)
-            assert (gitlab.git_kind, gitlab.git_host, gitlab.git_token) == ("gitlab", "gitlab.example.test", "token-gitlab")
-            for environment_id in (first_env, second_env):
-                environment = db.get(Environment, environment_id)
-                assert environment.first_conversation_id is None
-                assert environment.first_conversation_opened is False
-                assert environment.name.startswith("env-")
-        # トークンの無い接続設定を保存できる
-        with session_scope(factory) as db:
-            db.get(ConnectionSettings, guest).git_token = None
-        with session_scope(factory) as db:
-            assert db.get(ConnectionSettings, guest).git_token is None
-        # 種類があって名前の無い行は、移したあとも制約で断られる
-        with pytest.raises(IntegrityError):
-            with session_scope(factory) as db:
-                db.get(ConnectionSettings, owner).git_user_name = None
-    finally:
-        engine_of(factory).dispose()
-
-
-def test_旧い形のDBの移し替えは移したものの名前を返し_ログに出す(tmp_path, caplog):
-    import logging
-
-    from applab.database import migrate_schema_on_startup
-    from sqlalchemy import create_engine
-
+def test_旧い形のDBでは起動を止め_DBのファイルを書き換えない(tmp_path, caplog):
     path = str(tmp_path / "applab.db")
     make_old_database(path)
-    engine = create_engine(f"sqlite:///{path}")
-    try:
-        with caplog.at_level(logging.INFO, logger="applab"):
-            migrated = migrate_schema_on_startup(engine)
-        assert migrated == [
-            "published_apps",
-            "nas_mounts",
-            "connection_settings",
-            "environments.first_conversation_id",
-            "environments.first_conversation_opened",
-        ]
-        assert any("DB の形を移し替えました: " in record.getMessage() for record in caplog.records)
-        assert migrate_schema_on_startup(engine) == []
-    finally:
-        engine.dispose()
-
-
-def test_2回目の起動では移し替えをしない(tmp_path):
-    from applab.database import migrate_schema_on_startup
-
-    path = str(tmp_path / "applab.db")
-    make_old_database(path)
-    first = create_session_factory(path)
-    engine_of(first).dispose()
-    second = create_session_factory(path)
-    try:
-        assert migrate_schema_on_startup(engine_of(second)) == []
-        assert count(second, PublishedApp) == 2
-    finally:
-        engine_of(second).dispose()
-
-
-def test_新しいDBでは移し替えをしない(sessions):
-    from applab.database import migrate_schema_on_startup
-
-    assert migrate_schema_on_startup(engine_of(sessions)) == []
-
-
-def test_移し替えに失敗したらDBは書き換え前のまま(tmp_path, monkeypatch):
-    from sqlalchemy import create_engine
-
-    import applab.database as database
-
-    path = str(tmp_path / "applab.db")
-    make_old_database(path)
-    engine = create_engine(f"sqlite:///{path}")
-    original = database.CreateTable
-
-    class Broken:
-        def __init__(self, table):
-            self.table = table
-
-        def compile(self, dialect):
-            if self.table.name.startswith("nas_mounts"):
-                return "CREATE TABLE broken ("
-            return original(self.table).compile(dialect=dialect)
-
-    monkeypatch.setattr(database, "CreateTable", Broken)
-    with pytest.raises(Exception):
-        database.migrate_schema_on_startup(engine)
-    from sqlalchemy import inspect as sa_inspect
-
-    inspector = sa_inspect(engine)
-    assert "production_id" not in {column["name"] for column in inspector.get_columns("published_apps")}
-    assert "published_apps_migrating" not in inspector.get_table_names()
-    assert "first_conversation_id" not in {column["name"] for column in inspector.get_columns("environments")}
-    with engine.begin() as connection:
-        assert connection.execute(text("SELECT count(*) FROM published_apps")).scalar() == 2
-        definition = connection.execute(
-            text("SELECT sql FROM sqlite_master WHERE name = 'connection_settings'")
-        ).scalar()
-        assert "git_token is not null" in " ".join(definition.lower().split())
-    engine.dispose()
-
-
-def test_接続設定と環境の移し替えの途中で失敗してもDBは書き換え前のまま(tmp_path, monkeypatch):
-    from sqlalchemy import create_engine
-    from sqlalchemy import inspect as sa_inspect
-
-    import applab.database as database
-
-    path = str(tmp_path / "applab.db")
-    make_old_database(path)
-    engine = create_engine(f"sqlite:///{path}")
-    monkeypatch.setattr(
-        database,
-        "ENVIRONMENT_ADDED_COLUMNS",
-        (("first_conversation_id", "TEXT"), ("first_conversation_opened", "BROKEN NOT NULL")),
+    before = file_digest(path)
+    with caplog.at_level("ERROR", logger="applab"):
+        with pytest.raises(RuntimeError) as raised:
+            create_session_factory(path)
+    message = (
+        "DB の形が旧い形です。README の『セットを組み合わせる変更のための作り直し』の手順で"
+        "基盤のデータを消してから起動してください"
     )
-    with pytest.raises(Exception):
-        database.migrate_schema_on_startup(engine)
-    inspector = sa_inspect(engine)
-    assert "production_id" not in {column["name"] for column in inspector.get_columns("published_apps")}
-    assert "first_conversation_id" not in {column["name"] for column in inspector.get_columns("environments")}
-    with engine.begin() as connection:
-        definition = connection.execute(
-            text("SELECT sql FROM sqlite_master WHERE name = 'connection_settings'")
-        ).scalar()
-        assert "git_token is not null" in " ".join(definition.lower().split())
-        assert connection.execute(text("SELECT count(*) FROM connection_settings")).scalar() == 2
-    engine.dispose()
+    assert str(raised.value) == message
+    assert message in caplog.text
+    assert file_digest(path) == before
+    import sqlite3
+
+    connection = sqlite3.connect(path)
+    tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    connection.close()
+    assert tables == {"users", "environments"}
+
+
+def test_新しい形のDBはもう一度起動しても通る(tmp_path):
+    path = str(tmp_path / "applab.db")
+    engine_of(create_session_factory(path)).dispose()
+    factory = create_session_factory(path)
+    assert "environment_skill_sets" in table_names(factory)
+    engine_of(factory).dispose()
+
+
+def test_環境の削除で環境に入れたセットが一緒に消える(sessions):
+    from applab.models import EnvironmentSkillSet
+
+    _owner, _guest, ((first_env, _a), (second_env, _b)) = populate(sessions)
+    with session_scope(sessions) as db:
+        db.add_all(
+            [
+                EnvironmentSkillSet(environment_id=first_env, set_name="s1", set_version="pending"),
+                EnvironmentSkillSet(environment_id=first_env, set_name="s2", set_version="pending"),
+                EnvironmentSkillSet(environment_id=second_env, set_name="s1", set_version="pending"),
+            ]
+        )
+    with session_scope(sessions) as db:
+        db.execute(delete(Environment).where(Environment.id == first_env))
+    assert count(sessions, EnvironmentSkillSet) == 1
+    with session_scope(sessions) as db:
+        db.delete(db.get(Environment, second_env))
+    assert count(sessions, EnvironmentSkillSet) == 0

@@ -14,7 +14,14 @@ from sqlalchemy.orm import Session, sessionmaker
 from applab.config import Settings
 from applab.database import session_scope
 from applab.errors import DomainError, busy, invalid, not_environment_owner
-from applab.models import ConnectionSettings, Environment, ProductionEnvironment, SharePermission, User
+from applab.models import (
+    ConnectionSettings,
+    Environment,
+    EnvironmentSkillSet,
+    ProductionEnvironment,
+    SharePermission,
+    User,
+)
 from applab.services.app_folder import AppFolder
 from applab.services.git_remote import validate_repository_url
 from applab.services.provisioner import EnvironmentProvisioner
@@ -32,7 +39,6 @@ RECREATE_DELAY_SECONDS = 2
 REPLY_WAIT_SECONDS = 2
 DELETE_FAILED = "環境を削除できませんでした"
 START_FAILED = "環境を起動できませんでした"
-WARNING_FIRST_CONVERSATION = "最初の会話を開始できませんでした"
 WARNING_NAS = "NAS に接続できませんでした"
 WARNING_DOCKER = "Docker を起動できませんでした"
 WARNING_PROJECT = "claudecodeui にプロジェクトを登録できませんでした。環境の画面で {path} を開いてください"
@@ -83,7 +89,7 @@ class EnvironmentService:
             "id": environment.id,
             "owner": environment.owner.username,
             "name": environment.name,
-            "set_name": environment.set_name,
+            "set_names": self._skill_sets.order_set_names([row.set_name for row in environment.skill_sets]),
             "state": environment.state,
             "error_message": environment.error_message,
             "busy": environment.busy_operation is not None,
@@ -180,21 +186,22 @@ class EnvironmentService:
         self,
         user_id: int,
         name: Any,
-        set_name: Any = None,
+        set_names: Any = None,
         ui_language: str = DEFAULT_UI_LANGUAGE,
         repository_url: Any = None,
     ) -> dict[str, Any]:
-        """環境の作成を受け付ける。用意の処理（リポジトリの clone を含む）は裏で進む。
+        """環境の作成を受け付ける。用意の処理（セットの取得と検査と配置、リポジトリの clone を含む）は裏で進む。
 
-        名前の形式を確かめたすぐあとに、リポジトリの URL を検査する（DB は読まない）。続けて、数の上限、
-        名前の重複、画面用のポートとアドレスの区画の割り当て、環境と持ち主の共有の権限の行の追加を 1 つの
-        トランザクションで行う。ポートか区画が同時の作成と重なったら、割り当てからやり直す。
-        環境の画面の言語とリポジトリの URL は、環境の用意の実行に渡す（DB には持たない）。
+        名前の形式、リポジトリの URL、セットの指定（セットの選び方の検査）の順に確かめる（DB は読まない）。
+        続けて、数の上限、名前の重複、画面用のポートとアドレスの区画の割り当て、環境と持ち主の共有の権限の行と、
+        選んだセットごとの環境に入れたセットの行（版は ``pending``）の追加を 1 つのトランザクションで行う。
+        ポートか区画が同時の作成と重なったら、割り当てからやり直す。環境の画面の言語とリポジトリの URL と
+        選んだセットの名前の一覧は、環境の用意の実行に渡す。
 
         Args:
             user_id: 作る利用者の番号。
             name: 環境の名前。
-            set_name: セットの名前。選ばなければ空。
+            set_names: 選んだセットの名前の配列。無いか ``None`` ならセットを選ばない。
             ui_language: 環境の画面（claudecodeui）の言語。省けば ``en``。
             repository_url: 作業フォルダへ clone するリポジトリの URL。空なら clone しない。
 
@@ -203,9 +210,7 @@ class EnvironmentService:
         """
         self.validate_name(name)
         repository = validate_repository_url(repository_url)
-        set_name = set_name.strip() if isinstance(set_name, str) and set_name.strip() else None
-        if set_name is not None and self._settings.find_skill_set(set_name) is None:
-            raise invalid("そのセットはありません", "set_name")
+        chosen = self._skill_sets.validate_skill_set_selection(set_names)
         settings = self._settings
         limit = settings.max_environments_per_user
         view: Optional[dict[str, Any]] = None
@@ -232,8 +237,6 @@ class EnvironmentService:
                     environment = Environment(
                         owner_id=user_id,
                         name=name,
-                        set_name=set_name,
-                        set_version="pending" if set_name else None,
                         state="creating",
                         busy_operation="create",
                         screen_port=port,
@@ -243,7 +246,10 @@ class EnvironmentService:
                     db.add(environment)
                     db.flush()
                     db.add(SharePermission(environment_id=environment.id, user_id=user_id, permission="write"))
+                    for set_name in chosen:
+                        db.add(EnvironmentSkillSet(environment_id=environment.id, set_name=set_name, set_version="pending"))
                     db.flush()
+                    db.refresh(environment)
                     view = self._view(environment)
                 break
             except IntegrityError:
@@ -253,7 +259,9 @@ class EnvironmentService:
         environment_id = int(view["id"])
         logger.info("環境 %d の作成を受け付けました", environment_id)
         self.spawn(
-            lambda: self._provision(environment_id, first=True, ui_language=ui_language, repository_url=repository)
+            lambda: self._provision(
+                environment_id, first=True, ui_language=ui_language, repository_url=repository, set_names=chosen
+            )
         )
         return view
 
@@ -264,10 +272,16 @@ class EnvironmentService:
         obsolete_volumes: Sequence[str] = (),
         ui_language: str = DEFAULT_UI_LANGUAGE,
         repository_url: str = "",
+        set_names: Sequence[str] = (),
     ) -> None:
         try:
             self._provisioner.run_provisioning(
-                environment_id, first, obsolete_volumes, ui_language=ui_language, repository_url=repository_url
+                environment_id,
+                first,
+                obsolete_volumes,
+                ui_language=ui_language,
+                repository_url=repository_url,
+                set_names=set_names,
             )
         finally:
             self.end_operation(environment_id)
@@ -275,13 +289,13 @@ class EnvironmentService:
     # ---- 一覧と詳細 ----
 
     def list_environments(self, user_id: int) -> list[dict[str, Any]]:
-        """自分の環境の一覧を返す。セットに新しい版があるかの知らせを付ける。"""
+        """自分の環境の一覧を返す。環境に入れたセットのどれかに新しい版があるかの印を付ける。"""
         with session_scope(self._sessions) as db:
             rows = list(db.scalars(select(Environment).where(Environment.owner_id == user_id).order_by(Environment.id)))
-            views = [(self._view(row), row.set_name, row.set_version) for row in rows]
+            views = [(self._view(row), [(s.set_name, s.set_version) for s in row.skill_sets]) for row in rows]
         result = []
-        for view, set_name, set_version in views:
-            view["has_set_update"] = self._skill_sets.check_set_update(set_name, set_version)
+        for view, skill_sets in views:
+            view["has_set_update"] = self._skill_sets.check_set_updates_of_environment(skill_sets)
             result.append(view)
         return result
 
@@ -293,7 +307,7 @@ class EnvironmentService:
     def get_detail(self, user_id: int, environment_id: int) -> dict[str, Any]:
         """環境の詳細（警告、公開アプリと開ける人、SMB 共有の接続先と権限、NAS のマウント）を返す。
 
-        警告は、最初の会話、NAS の接続、入れ子の Docker、claudecodeui へのプロジェクトの登録の順に並べる。
+        警告は、NAS の接続、入れ子の Docker、claudecodeui へのプロジェクトの登録の順に並べる。
         """
         self.load_owned_environment(user_id, environment_id)
         settings = self._settings
@@ -303,8 +317,6 @@ class EnvironmentService:
                 raise not_environment_owner()
             view = self._view(environment)
             warnings = []
-            if environment.warning_first_conversation:
-                warnings.append(WARNING_FIRST_CONVERSATION)
             if environment.warning_nas:
                 warnings.append(WARNING_NAS)
             if environment.warning_docker:

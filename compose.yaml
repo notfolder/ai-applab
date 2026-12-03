@@ -146,7 +146,6 @@ services:
       E2E_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME}
       E2E_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD}
       E2E_MOCK_AI_URL: http://host.docker.internal:${MOCK_AI_PORT:-18090}
-      E2E_SET_REPOSITORY_URL: ${E2E_SET_REPOSITORY_URL:-}
       E2E_AI_BASE_URL: ${E2E_AI_BASE_URL:-}
       E2E_AI_KEY: ${E2E_AI_KEY:-}
       E2E_AI_MODEL: ${E2E_AI_MODEL:-}
@@ -165,9 +164,6 @@ services:
       mock-ai:
         condition: service_started
         required: false
-      mock-git:
-        condition: service_started
-        required: false
       mailpit:
         condition: service_started
         required: false
@@ -182,11 +178,6 @@ services:
     ports:
       # 環境のコンテナからは host.docker.internal で届く
       - "0.0.0.0:${MOCK_AI_PORT:-18090}:8000"
-
-  mock-git:
-    profiles: ["mock"]
-    build: ./external/skill-set-repository/mock
-    container_name: ${COMPOSE_PROJECT_NAME}-mock-git
 
   # テスト用のメールサーバー（mock と real のどちらのモードでも使う）。届いたメールを API で読む
   mailpit:

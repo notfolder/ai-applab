@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 環境の作成画面。名前とセットと、必要なら clone するリポジトリの URL を決めて環境を作る。
+// 環境の作成画面。名前と、入れるセット（0 個以上）と、必要なら clone するリポジトリの URL を決めて環境を作る。
 // 成功したら環境の一覧画面へ移る。
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -9,8 +9,8 @@ import { createEnvironment, listSkillSets, shownError, type ShownError, type Ski
 const router = useRouter()
 
 const name = ref('')
-// 選んだセットの名前。空は「選ばない」
-const setName = ref('')
+// チェックを入れたセットの名前
+const checkedSets = ref<string[]>([])
 // clone するリポジトリの URL。空なら空の環境を作る
 const repositoryUrl = ref('')
 const skillSets = ref<SkillSet[]>([])
@@ -20,11 +20,11 @@ const error = ref<ShownError | null>(null)
 const submitting = ref(false)
 
 /** エラーを出す場所。入力欄に結びつくものはその欄の下、それ以外は画面の上。 */
-function errorAt(place: 'top' | 'name' | 'set_name' | 'repository_url'): string {
+function errorAt(place: 'top' | 'name' | 'set_names' | 'repository_url'): string {
   if (!error.value) {
     return ''
   }
-  const known = ['name', 'set_name', 'repository_url']
+  const known = ['name', 'set_names', 'repository_url']
   const field = error.value.field && known.includes(error.value.field) ? error.value.field : 'top'
   return field === place ? error.value.message : ''
 }
@@ -47,7 +47,9 @@ async function onSubmit(): Promise<void> {
   submitting.value = true
   error.value = null
   try {
-    await createEnvironment(name.value, setName.value, repositoryUrl.value)
+    // チェックしたセットの名前を、一覧の順（設定ファイルに書いた順）に並べて送る
+    const setNames = skillSets.value.map((skillSet) => skillSet.name).filter((setName) => checkedSets.value.includes(setName))
+    await createEnvironment(name.value, setNames, repositoryUrl.value)
     await router.push('/environments')
   } catch (caught) {
     error.value = shownError(caught)
@@ -95,15 +97,12 @@ onMounted(() => void load())
         </div>
 
         <fieldset class="set-choices section">
-          <legend class="inline-label">セット</legend>
-          <label class="choice">
-            <input v-model="setName" type="radio" name="create-set" value="" data-testid="create-set-none" />
-            <span>選ばない</span>
-          </label>
+          <legend class="inline-label">セット（入れるものにチェック。チェックしなければセットを入れない）</legend>
+          <p v-if="skillSets.length === 0" class="muted" data-testid="create-no-sets">セットはありません</p>
           <label v-for="skillSet in skillSets" :key="skillSet.name" class="choice">
             <input
-              v-model="setName"
-              type="radio"
+              v-model="checkedSets"
+              type="checkbox"
               name="create-set"
               :value="skillSet.name"
               :data-testid="`create-set-${skillSet.name}`"
@@ -111,9 +110,15 @@ onMounted(() => void load())
             <span>
               <span class="set-name">{{ skillSet.name }}</span>
               <span v-if="skillSet.description" class="muted set-description">{{ skillSet.description }}</span>
+              <span
+                v-if="skillSet.group"
+                class="muted set-group"
+                :data-testid="`create-set-group-${skillSet.name}`"
+              >グループ: {{ skillSet.group }}</span>
             </span>
           </label>
-          <div v-if="errorAt('set_name')" class="field-error" data-testid="create-error">{{ errorAt('set_name') }}</div>
+          <!-- prettier-ignore -->
+          <div v-if="errorAt('set_names')" class="field-error set-error" data-testid="create-error-sets">{{ errorAt('set_names') }}</div>
         </fieldset>
 
         <div class="form-field">
@@ -150,7 +155,13 @@ onMounted(() => void load())
   font-weight: 500;
 }
 
-.set-description {
+.set-description,
+.set-group {
   display: block;
+}
+
+/* 理由が複数行なら行ごとに改行して出す */
+.set-error {
+  white-space: pre-line;
 }
 </style>

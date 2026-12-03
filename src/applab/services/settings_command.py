@@ -288,14 +288,14 @@ class SettingsCommandService:
     # ---- 環境の作成、停止、削除 ----
 
     def create_environment(
-        self, caller: dict[str, Any], name: Any, set_name: Any, repository_url: Any = None
+        self, caller: dict[str, Any], name: Any, set_names: Any, repository_url: Any = None
     ) -> dict[str, Any]:
         """呼び出した環境の画面と同じ言語で、持ち主の新しい環境の作成を受け付ける。
 
         Args:
             caller: ``resolve_command_caller`` の結果。
             name: 環境の名前。
-            set_name: セットの名前。選ばなければ空。
+            set_names: 選んだセットの名前の配列（依頼の値そのまま。検査は環境の作成の受け付けが行う）。
             repository_url: 作業フォルダへ clone するリポジトリの URL。空なら clone しない。
 
         Returns:
@@ -305,7 +305,7 @@ class SettingsCommandService:
         validate_repository_url(repository_url)
         language = self.provisioner.read_ui_language(caller["environment_id"])
         result: dict[str, Any] = self.environments.create_environment(
-            caller["owner_id"], name, set_name, ui_language=language, repository_url=repository_url
+            caller["owner_id"], name, set_names, ui_language=language, repository_url=repository_url
         )
         return result
 

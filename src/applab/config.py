@@ -23,6 +23,7 @@ class SkillSetEntry(BaseModel):
         url: リポジトリの URL。
         branch: 取り込むブランチ。空ならリポジトリの既定。
         token_env: アクセストークンを入れた環境変数の名前。
+        group: グループの名前。同じグループのセットは 1 つの環境に 1 つだけ選べる。無ければ None。
     """
 
     name: str = Field(min_length=1, max_length=30)
@@ -30,6 +31,7 @@ class SkillSetEntry(BaseModel):
     url: str
     branch: str = Field(default="", max_length=100)
     token_env: str = ""
+    group: Optional[str] = Field(default=None, min_length=1, max_length=30)
 
     @field_validator("url")
     @classmethod
@@ -61,6 +63,10 @@ class Settings(BaseSettings):
     production_cpus_default: int = Field(default=1, ge=1)
     production_memory_max: int = Field(default=4, ge=1)
     production_cpus_max: int = Field(default=2, ge=1)
+    # テストだけで変える秒数（本番では既定の 60 のまま使う）
+    monitor_interval_seconds: int = Field(default=60, ge=1, le=60, strict=True)
+    notification_retry_wait_seconds: int = Field(default=60, ge=1, le=60, strict=True)
+    startup_wait_unit_seconds: int = Field(default=60, ge=1, le=60, strict=True)
 
     # 環境変数（.env）
     public_host: str = "localhost"

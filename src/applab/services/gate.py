@@ -6,7 +6,7 @@ from typing import Callable, Optional
 from urllib.parse import quote
 
 from claudecodeui_client import ClaudecodeuiClient, ClaudecodeuiError
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from applab.config import ENVIRONMENT_UI_PORT, Settings
@@ -148,22 +148,20 @@ class GateService:
             upstream = f"{self._settings.environment_container(environment.id)}:{ENVIRONMENT_UI_PORT}"
             return GateDecision(200, "", {UPSTREAM_HEADER: upstream})
 
-    def prepare_enter_page(self, port: int, cookie: Optional[str]) -> tuple[str, str, str]:
-        """環境の画面に入るページを用意する。claudecodeui にログインして画面のトークンを取得し、移り先を決める。
+    def prepare_enter_page(self, port: int, cookie: Optional[str]) -> tuple[str, str]:
+        """環境の画面に入るページを用意する。claudecodeui にログインして画面のトークンを取得する。
 
-        ログインのあと、その環境の行に「最初の会話の識別子があり、まだ開いていなければ開いたにする」の条件付きの
-        更新文を 1 回実行する。更新できた行が 1 件なら移り先は最初の会話の画面、0 件なら claudecodeui の先頭。
+        入るためのページはいつも claudecodeui の先頭（``/``）へ移るので、移り先は返さない。DB には書かない。
 
         Args:
             port: Caddy が通信を受けたポート番号。
             cookie: 利用者のログインのクッキーの値。
 
         Returns:
-            画面のトークン、「入った」ことを示すクッキーの名前、移り先（`/` で始まる同じ環境の画面の中のパス）。
+            画面のトークンと、「入った」ことを示すクッキーの名前。
 
         Raises:
-            DomainError: 判定を通らないとき（その状態と文言）。claudecodeui にログインできないときと、
-                最初の会話を開いたかの記録に失敗したとき（502）。
+            DomainError: 判定を通らないとき（その状態と文言）。claudecodeui にログインできないとき（502）。
         """
         decision = self.decide_environment_access(port, cookie)
         if not decision.allowed:
@@ -172,7 +170,6 @@ class GateService:
             environment = db.scalar(select(Environment).where(Environment.screen_port == port))
             if environment is None or not environment.ui_password:
                 raise DomainError("gate", "環境の画面を開けませんでした", None, 502)
-            environment_id = environment.id
             username = environment.owner.username
             password = environment.ui_password
             url = f"http://{decision.headers[UPSTREAM_HEADER]}"
@@ -181,23 +178,4 @@ class GateService:
         except ClaudecodeuiError as error:
             logger.error("環境の画面に入れませんでした: %s", type(error).__name__)
             raise DomainError("gate", "環境の画面を開けませんでした", None, 502) from error
-        try:
-            with session_scope(self._sessions) as db:
-                result = db.execute(
-                    update(Environment)
-                    .where(
-                        Environment.id == environment_id,
-                        Environment.first_conversation_id.is_not(None),
-                        Environment.first_conversation_opened.is_(False),
-                    )
-                    .values(first_conversation_opened=True)
-                    .returning(Environment.first_conversation_id)
-                )
-                opened = result.scalar_one_or_none()
-        except Exception as error:
-            logger.error(
-                "最初の会話を開いたかを記録できませんでした: 環境 %s %s", environment_id, type(error).__name__
-            )
-            raise DomainError("gate", "環境の画面を開けませんでした", None, 502) from error
-        destination = ClaudecodeuiClient.conversation_page_path(opened) if opened else "/"
-        return token, f"applab_entered_{port}", destination
+        return token, f"applab_entered_{port}"

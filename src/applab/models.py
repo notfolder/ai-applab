@@ -1,9 +1,9 @@
-"""データクラス。DB の 11 のテーブルを表す。"""
+"""データクラス。DB の 12 のテーブルを表す。"""
 
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, declarative_base, mapped_column, relationship
 
 Base = declarative_base()
@@ -56,18 +56,14 @@ class Environment(Base):
     __table_args__ = (
         UniqueConstraint("owner_id", "name"),
         CheckConstraint("state in ('creating', 'running', 'stopped', 'error')"),
-        CheckConstraint("set_name is null or set_version is not null"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     owner_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
-    set_name: Mapped[Optional[str]] = mapped_column(Text)
-    set_version: Mapped[Optional[str]] = mapped_column(Text)
     state: Mapped[str] = mapped_column(Text, nullable=False)
     error_message: Mapped[Optional[str]] = mapped_column(Text)
     busy_operation: Mapped[Optional[str]] = mapped_column(Text)
-    warning_first_conversation: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     warning_nas: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     warning_docker: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     warning_project: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -75,12 +71,11 @@ class Environment(Base):
     subnet_index: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
     internal_token: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     ui_password: Mapped[Optional[str]] = mapped_column(Text)
-    first_conversation_id: Mapped[Optional[str]] = mapped_column(Text)
-    first_conversation_opened: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=text("0")
-    )
 
     owner: Mapped[User] = relationship(User)
+    skill_sets: Mapped[list["EnvironmentSkillSet"]] = relationship(
+        "EnvironmentSkillSet", cascade="all, delete-orphan", passive_deletes=True, order_by="EnvironmentSkillSet.id"
+    )
     apps: Mapped[list["PublishedApp"]] = relationship(
         "PublishedApp", cascade="all, delete-orphan", passive_deletes=True, order_by="PublishedApp.id"
     )
@@ -93,6 +88,20 @@ class Environment(Base):
     production: Mapped[Optional["ProductionEnvironment"]] = relationship(
         "ProductionEnvironment", back_populates="environment", uselist=False
     )
+
+
+class EnvironmentSkillSet(Base):
+    """環境に入れたセット。環境と選んだセットの組ごとに 1 行。"""
+
+    __tablename__ = "environment_skill_sets"
+    __table_args__ = (UniqueConstraint("environment_id", "set_name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    environment_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("environments.id", ondelete="CASCADE"), nullable=False
+    )
+    set_name: Mapped[str] = mapped_column(Text, nullable=False)
+    set_version: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 PRODUCTION_STATES = (

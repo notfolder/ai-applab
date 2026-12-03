@@ -41,6 +41,11 @@ const MONITORING_LABELS: Record<string, string> = {
   unmonitored: '監視していない',
 }
 
+/** セットの列の表示。基盤が返したセットの名前の一覧を「, 」で並べる。一覧が空なら「-」。 */
+function setNamesLabel(setNames: string[] | undefined): string {
+  return setNames && setNames.length > 0 ? setNames.join(', ') : '-'
+}
+
 /** 本番の列の表示。本番環境が無ければ「無し」、あれば「本番環境の状態・監視の状態」。 */
 function productionLabel(environment: EnvironmentSummary): string {
   const production = environment.production
@@ -226,7 +231,7 @@ onBeforeUnmount(() => {
                   {{ environment.error_message }}
                 </div>
               </td>
-              <td data-testid="env-set">{{ environment.set_name || '-' }}</td>
+              <td data-testid="env-set">{{ setNamesLabel(environment.set_names) }}</td>
               <td>
                 <span data-testid="env-state">{{ stateLabel(environment.state) }}</span>
                 <span v-if="environment.busy && environment.state !== 'creating'" class="muted">（処理中）</span>
